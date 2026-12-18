@@ -1,11 +1,6 @@
 name: Build Android APK
 
 # AndroidForge — Universal Android APK Builder
-#
-# This workflow uses the PREBUILT Docker image published to GHCR by
-# .github/workflows/build-android-image.yml, so it does NOT reinstall
-# the JDK / Android SDK / Gradle / Flutter on every run. The image is:
-#   ghcr.io/<owner>/androidforge-build-env:latest
 
 on:
   workflow_dispatch:
@@ -297,20 +292,22 @@ jobs:
 
       - name: Upload APK artifact
         if: steps.collect.outputs.apk_count != '0' && steps.collect.outputs.apk_count != ''
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: AndroidForge-APKs
-          path: ${{ steps.collect.outputs.apk_directory }}/*.apk
+          path: output/*.apk
           if-no-files-found: ignore
           retention-days: 30
           compression-level: 0
 
       - name: Upload AAB artifact (if any)
         if: steps.collect.outputs.apk_count != '0' && steps.collect.outputs.apk_count != ''
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: AndroidForge-AAB
-          path: ${{ steps.collect.outputs.apk_directory }}/*.aab
+          path: output/*.aab
           if-no-files-found: ignore
           retention-days: 30
 
@@ -371,14 +368,11 @@ jobs:
 
       - name: Upload build logs
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: AndroidForge-logs
-          path: |
-            .androidforge/logs/
-            ${{ steps.extract.outputs.project_root }}/build/outputs/
-            ${{ steps.extract.outputs.project_root }}/**/build/reports/
-            ${{ steps.extract.outputs.project_root }}/**/build/outputs/
+          path: .androidforge/logs/
           if-no-files-found: ignore
           retention-days: 14
 
