@@ -57,15 +57,16 @@ jobs:
       - name: Setup Godot 4.3 & Android Export Templates
         run: |
           GODOT_VER="4.3-stable"
+          TEMPLATE_DIR="4.3.stable"
           wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_VER}/Godot_v${GODOT_VER}_linux.x86_64.zip" -O /tmp/godot.zip
           unzip -qo /tmp/godot.zip -d /tmp/godot
           mv /tmp/godot/Godot_v${GODOT_VER}_linux.x86_64 /usr/local/bin/godot
           chmod +x /usr/local/bin/godot
 
           wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_VER}/Godot_v${GODOT_VER}_export_templates.tpz" -O /tmp/templates.tpz
-          mkdir -p ~/.local/share/godot/export_templates/${GODOT_VER}
+          mkdir -p ~/.local/share/godot/export_templates/${TEMPLATE_DIR}
           unzip -qo /tmp/templates.tpz -d /tmp/templates
-          mv /tmp/templates/templates/* ~/.local/share/godot/export_templates/${GODOT_VER}/
+          mv /tmp/templates/templates/* ~/.local/share/godot/export_templates/${TEMPLATE_DIR}/
 
       - name: Setup Android SDK & Debug Keystore
         run: |
