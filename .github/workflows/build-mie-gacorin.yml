@@ -28,7 +28,7 @@ jobs:
 
       - name: Prepare game source & BGM
         run: |
-          mkdir -p game_src build audio/bgm
+          mkdir -p game_src build
           if [ -n "${{ inputs.game_zip_url }}" ]; then
             curl -fL "${{ inputs.game_zip_url }}" -o /tmp/game.zip
             unzip -qo /tmp/game.zip -d game_src/
@@ -36,18 +36,23 @@ jobs:
               SUBDIR=$(find game_src -maxdepth 2 -name "project.godot" -exec dirname {} \; | head -n 1)
               [ -n "$SUBDIR" ] && mv "$SUBDIR"/* game_src/ || true
             fi
-            PROJECT_DIR="game_src"
+            PROJECT_DIR="$PWD/game_src"
           else
-            PROJECT_DIR="."
+            PROJECT_DIR="$PWD"
           fi
+
+          BGM_DIR="$PROJECT_DIR/audio/bgm"
+          mkdir -p "$BGM_DIR" "$PROJECT_DIR/.godot/editor"
 
           if [ -n "${{ inputs.bgm_zip_url }}" ]; then
             curl -fL "${{ inputs.bgm_zip_url }}" -o /tmp/bgm.zip
-            unzip -qo /tmp/bgm.zip -d "$PROJECT_DIR/audio/bgm/"
+            unzip -qo /tmp/bgm.zip -d "$BGM_DIR/"
+            find "$BGM_DIR" -name "project.godot" -delete
+            rm -rf "$BGM_DIR/.godot"
+            touch "$BGM_DIR/.gdignore"
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          ls -la "$PROJECT_DIR"
 
       - name: Setup Godot 4.3 & Android Export Templates
         run: |
@@ -69,12 +74,13 @@ jobs:
           if [ ! -f ~/.android/debug.keystore ]; then
             keytool -genkeypair -v -keystore ~/.android/debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
-              -keyalg RSA -keysize 2026 -validity 10000 \
+              -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
       - name: Export APK
         run: |
+          godot --headless --path "$PROJECT_DIR" --editor --quit --import || true
           if [ "${{ inputs.export_mode }}" = "release" ]; then
             godot --headless --path "$PROJECT_DIR" --export-release "Android" "$GITHUB_WORKSPACE/build/MieGacorin-release.apk"
           else
