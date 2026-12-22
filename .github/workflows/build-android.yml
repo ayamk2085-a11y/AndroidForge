@@ -264,13 +264,28 @@ jobs:
               lp.write_text("\n".join(filtered) + "\n", encoding="utf-8")
               print("local.properties updated (supabase.url & supabase.anonKey).")
           PY
-          python3 "$GITHUB_WORKSPACE/scripts/build_project.py" \
-            --root "$PROJECT_ROOT" \
-            --detect "$GITHUB_WORKSPACE/detection.json" \
-            --toolchain "$GITHUB_WORKSPACE/toolchain.json" \
-            --variant "${{ inputs.build_variant || 'auto' }}" \
-            --log-dir "$GITHUB_WORKSPACE/.androidforge/logs" \
-            --output "$GITHUB_WORKSPACE/build.json" || true
+          # Maven Central sering membalas 429 untuk runner bersama. Ulangi build sampai 3 kali
+          # dengan jeda, hanya jika kegagalan terdeteksi sebagai 429 / rate limit.
+          for attempt in 1 2 3; do
+            rm -f "$GITHUB_WORKSPACE/build.json"
+            python3 "$GITHUB_WORKSPACE/scripts/build_project.py" \
+              --root "$PROJECT_ROOT" \
+              --detect "$GITHUB_WORKSPACE/detection.json" \
+              --toolchain "$GITHUB_WORKSPACE/toolchain.json" \
+              --variant "${{ inputs.build_variant || 'auto' }}" \
+              --log-dir "$GITHUB_WORKSPACE/.androidforge/logs" \
+              --output "$GITHUB_WORKSPACE/build.json" || true
+            if [ -f "$GITHUB_WORKSPACE/build.json" ] && grep -q '"build_succeeded": true' "$GITHUB_WORKSPACE/build.json"; then
+              break
+            fi
+            LAST_LOG=$(ls -t "$GITHUB_WORKSPACE/.androidforge/logs"/*.log 2>/dev/null | head -n 1 || true)
+            if [ "$attempt" -lt 3 ] && [ -n "$LAST_LOG" ] && grep -q -E "429|Too Many Requests" "$LAST_LOG"; then
+              echo "::warning::Attempt $attempt gagal karena rate limit (429). Menunggu 90 detik lalu mencoba lagi."
+              sleep 90
+            else
+              break
+            fi
+          done
           if [ ! -f "$GITHUB_WORKSPACE/build.json" ]; then
             echo '{"build_succeeded": false, "successful_command": null, "exit_code": -1, "log_file": null}' > "$GITHUB_WORKSPACE/build.json"
           fi
