@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import com.mapbox.geojson.Point
 import com.mapbox.maps.CameraOptions
 import com.mapbox.maps.Style
@@ -11,9 +12,8 @@ import com.mapbox.maps.extension.compose.MapEffect
 import com.mapbox.maps.extension.compose.MapboxMap
 import com.mapbox.maps.extension.compose.annotation.generated.PolylineAnnotation
 import com.mapbox.maps.extension.compose.style.MapStyle
-import com.mapbox.maps.extension.compose.rememberMapViewportState
-import com.mapbox.maps.extension.style.layers.properties.generated.LineCap
-import com.mapbox.maps.extension.style.layers.properties.generated.LineJoin
+import com.mapbox.maps.extension.compose.animation.viewport.rememberMapViewportState
+import com.mapbox.maps.plugin.locationcomponent.location
 
 /** Style peta. Tombol Layers memutar ketiganya. */
 enum class MapLayer(val styleUri: String) {
@@ -68,10 +68,8 @@ fun MapboxMapContent(
 
         if (routePoints.size >= 2) {
             PolylineAnnotation(points = routePoints) {
-                lineColorString = "#007AFF"
+                lineColor = Color(0xFF007AFF)
                 lineWidth = 8.0
-                lineCap = LineCap.ROUND
-                lineJoin = LineJoin.ROUND
             }
         }
     }
