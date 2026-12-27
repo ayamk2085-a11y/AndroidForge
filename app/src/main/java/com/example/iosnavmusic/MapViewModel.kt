@@ -8,9 +8,6 @@ import android.location.Location
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.google.android.gms.location.LocationServices
-import com.google.android.gms.location.Priority
-import com.google.android.gms.tasks.CancellationTokenSource
 import com.example.iosnavmusic.map.MapLayer
 import com.example.iosnavmusic.map.MapNetwork
 import com.example.iosnavmusic.music.AudioPlayerManager
@@ -18,6 +15,10 @@ import com.example.iosnavmusic.music.ExternalMusicController
 import com.example.iosnavmusic.music.LocalTrack
 import com.example.iosnavmusic.music.MusicPlaybackService
 import com.example.iosnavmusic.music.MusicUiState
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
+import com.mapbox.geojson.Point
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -25,11 +26,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.osmdroid.util.GeoPoint
 
 /**
- * Menyimpan state peta dan musik. ViewModel bertahan saat rotasi,
- * dan ExoPlayer dibagi lewat PlaybackPlayer sehingga lagu tidak berhenti.
+ * Menyimpan state peta dan musik. ViewModel bertahan saat rotasi (configChanges
+ * di manifest mencegah Activity di-recreate), dan ExoPlayer dibagi lewat
+ * PlaybackPlayer sehingga lagu tidak berhenti saat orientasi berubah.
  */
 class MapViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -41,10 +42,10 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     val searchQuery = MutableStateFlow("")
     val routeTitle = MutableStateFlow("Cari tujuan")
     val routeSubtitle = MutableStateFlow("Ketik nama tempat atau pilih kategori")
-    val routePoints = MutableStateFlow<List<GeoPoint>>(emptyList())
+    val routePoints = MutableStateFlow<List<Point>>(emptyList())
 
-    val myLocation = MutableStateFlow<GeoPoint?>(null)
-    val cameraTarget = MutableStateFlow<GeoPoint?>(null)
+    val myLocation = MutableStateFlow<Point?>(null)
+    val cameraTarget = MutableStateFlow<Point?>(null)
     val cameraTick = MutableStateFlow(0)
     val layer = MutableStateFlow(MapLayer.LIGHT)
 
@@ -67,8 +68,13 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---------- Peta ----------
 
+    /** Light -> Streets -> Satellite -> Light. */
     fun toggleLayer() {
-        layer.value = if (layer.value == MapLayer.LIGHT) MapLayer.STANDARD else MapLayer.LIGHT
+        layer.value = when (layer.value) {
+            MapLayer.LIGHT -> MapLayer.STANDARD
+            MapLayer.STANDARD -> MapLayer.SATELLITE
+            MapLayer.SATELLITE -> MapLayer.LIGHT
+        }
     }
 
     fun onQueryChange(query: String) {
@@ -120,7 +126,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun applyLocation(loc: Location?) {
         loc ?: return
-        val p = GeoPoint(loc.latitude, loc.longitude)
+        val p = Point.fromLngLat(loc.longitude, loc.latitude)
         myLocation.value = p
         cameraTarget.value = p
         cameraTick.value++
@@ -178,6 +184,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
-        val DEFAULT_CENTER = GeoPoint(-6.2, 106.816) // Jakarta
+        /** Jakarta. Titik awal bila lokasi belum diketahui. */
+        val DEFAULT_CENTER: Point = Point.fromLngLat(106.816, -6.2)
     }
 }

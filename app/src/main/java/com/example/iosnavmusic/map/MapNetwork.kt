@@ -1,19 +1,19 @@
 package com.example.iosnavmusic.map
 
+import com.mapbox.geojson.Point
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import org.osmdroid.util.GeoPoint
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-data class PlaceResult(val name: String, val point: GeoPoint)
+data class PlaceResult(val name: String, val point: Point)
 
 data class RouteResult(
-    val points: List<GeoPoint>,
+    val points: List<Point>,
     val distanceKm: Double,
     val durationMin: Int
 )
@@ -42,12 +42,14 @@ object MapNetwork {
         }
     }
 
-    suspend fun geocode(query: String, near: GeoPoint?): PlaceResult? = withContext(Dispatchers.IO) {
+    suspend fun geocode(query: String, near: Point?): PlaceResult? = withContext(Dispatchers.IO) {
         val q = URLEncoder.encode(query, "UTF-8")
         var url = "https://nominatim.openstreetmap.org/search?format=json&limit=1&q=$q"
         if (near != null) {
             val d = 0.2
-            url += "&viewbox=${near.longitude - d},${near.latitude + d},${near.longitude + d},${near.latitude - d}&bounded=0"
+            val lon = near.longitude()
+            val lat = near.latitude()
+            url += "&viewbox=${lon - d},${lat + d},${lon + d},${lat - d}&bounded=0"
         }
         val body = get(url) ?: return@withContext null
         val arr = JSONArray(body)
@@ -55,13 +57,13 @@ object MapNetwork {
         val o = arr.getJSONObject(0)
         PlaceResult(
             name = o.getString("display_name").substringBefore(","),
-            point = GeoPoint(o.getDouble("lat"), o.getDouble("lon"))
+            point = Point.fromLngLat(o.getDouble("lon"), o.getDouble("lat"))
         )
     }
 
-    suspend fun route(from: GeoPoint, to: GeoPoint): RouteResult? = withContext(Dispatchers.IO) {
+    suspend fun route(from: Point, to: Point): RouteResult? = withContext(Dispatchers.IO) {
         val url = "https://router.project-osrm.org/route/v1/driving/" +
-                "${from.longitude},${from.latitude};${to.longitude},${to.latitude}" +
+                "${from.longitude()},${from.latitude()};${to.longitude()},${to.latitude()}" +
                 "?overview=full&geometries=geojson"
         val body = get(url) ?: return@withContext null
         val json = JSONObject(body)
@@ -71,7 +73,7 @@ object MapNetwork {
         val coords: JSONArray = r.getJSONObject("geometry").getJSONArray("coordinates")
         val points = (0 until coords.length()).map { i ->
             val c = coords.getJSONArray(i)
-            GeoPoint(c.getDouble(1), c.getDouble(0))
+            Point.fromLngLat(c.getDouble(0), c.getDouble(1))
         }
         RouteResult(
             points = points,

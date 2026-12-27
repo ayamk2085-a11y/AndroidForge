@@ -14,6 +14,8 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
+        // Token Mapbox publik (pk.*) dibaca dari GitHub Secret MAPBOX_ACCESS_TOKEN lewat env saat build.
+        resValue("string", "mapbox_access_token", System.getenv("MAPBOX_ACCESS_TOKEN") ?: "")
     }
 
     buildTypes {
@@ -56,7 +58,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-session:1.4.1")
 
-    implementation("org.osmdroid:osmdroid-android:6.1.20")
+    implementation("com.mapbox.maps:android:11.8.1")
+    implementation("com.mapbox.extension:maps-compose:11.8.1")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 }

@@ -11,8 +11,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -20,8 +29,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.iosnavmusic.map.OsmMapContent
-import com.example.iosnavmusic.map.initOsmdroid
+import com.example.iosnavmusic.map.MapboxMapContent
+import com.example.iosnavmusic.R
 import com.example.iosnavmusic.ui.IosMapsMusicScreen
 import com.example.iosnavmusic.ui.MusicSourceSheet
 import com.example.iosnavmusic.ui.theme.IosNavMusicTheme
@@ -30,7 +39,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        initOsmdroid(applicationContext)
         enableEdgeToEdge()
         setContent {
             IosNavMusicTheme {
@@ -48,7 +56,6 @@ fun AppRoot(vm: MapViewModel = viewModel()) {
     val routeTitle by vm.routeTitle.collectAsStateWithLifecycle()
     val routeSubtitle by vm.routeSubtitle.collectAsStateWithLifecycle()
     val routePoints by vm.routePoints.collectAsStateWithLifecycle()
-    val myLocation by vm.myLocation.collectAsStateWithLifecycle()
     val cameraTarget by vm.cameraTarget.collectAsStateWithLifecycle()
     val cameraTick by vm.cameraTick.collectAsStateWithLifecycle()
     val layer by vm.layer.collectAsStateWithLifecycle()
@@ -57,6 +64,7 @@ fun AppRoot(vm: MapViewModel = viewModel()) {
     val localTracks by vm.localTracks.collectAsStateWithLifecycle()
 
     var showPicker by rememberSaveable { mutableStateOf(false) }
+    val hasMapboxToken = remember { context.getString(R.string.mapbox_access_token).isNotBlank() }
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -113,13 +121,16 @@ fun AppRoot(vm: MapViewModel = viewModel()) {
             }
         },
         mapContent = {
-            OsmMapContent(
-                layer = layer,
-                routePoints = routePoints,
-                myLocation = myLocation,
-                cameraTarget = cameraTarget,
-                cameraTick = cameraTick
-            )
+            if (hasMapboxToken) {
+                MapboxMapContent(
+                    layer = layer,
+                    routePoints = routePoints,
+                    cameraTarget = cameraTarget,
+                    cameraTick = cameraTick
+                )
+            } else {
+                MapTokenMissing()
+            }
         }
     )
 
@@ -160,5 +171,18 @@ private fun askNotificationPermission(
         PackageManager.PERMISSION_GRANTED
     ) {
         launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+}
+
+@Composable
+private fun MapTokenMissing() {
+    Box(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            "Token Mapbox belum diatur.\nTambahkan GitHub Secret MAPBOX_ACCESS_TOKEN lalu build ulang.",
+            style = MaterialTheme.typography.bodyLarge
+        )
     }
 }

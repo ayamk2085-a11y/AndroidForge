@@ -26,6 +26,9 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build Debug APK
+        env:
+          MAPBOX_DOWNLOADS_TOKEN: ${{ secrets.MAPBOX_DOWNLOADS_TOKEN }}
+          MAPBOX_ACCESS_TOKEN: ${{ secrets.MAPBOX_ACCESS_TOKEN }}
         run: gradle assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK
