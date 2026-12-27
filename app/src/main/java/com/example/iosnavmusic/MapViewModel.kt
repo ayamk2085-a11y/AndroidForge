@@ -21,6 +21,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.iosnavmusic.map.GeoPt
+import com.example.iosnavmusic.map.MapLayerType
 import com.example.iosnavmusic.map.MapMarker
 import com.example.iosnavmusic.map.MapNetwork
 import com.example.iosnavmusic.map.RouteStep
@@ -99,6 +100,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     val follow = MutableStateFlow(false)
     val tracking = MutableStateFlow(false)
     val is3d = MutableStateFlow(readBool(K_3D, false))
+    val mapLayer = MutableStateFlow(readEnum(K_LAYER, MapLayerType.NORMAL))
+    val streetViewOn = MutableStateFlow(false)
+    val mapsKeyLoaded = MutableStateFlow(false)
 
     // ---------- Navigasi & telemetri ----------
     val speedKmh = MutableStateFlow(0.0)
@@ -353,6 +357,23 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         cameraBearing.value = 0.0
         cameraTarget.value = activePoint()
         cameraTick.value++
+    }
+
+    fun setMapLayer(layer: MapLayerType) {
+        mapLayer.value = layer
+        save { putString(K_LAYER, layer.name) }
+    }
+
+    fun setMapsKeyLoaded(v: Boolean) {
+        mapsKeyLoaded.value = v
+    }
+
+    fun showStreetView() {
+        streetViewOn.value = true
+    }
+
+    fun closeStreetView() {
+        streetViewOn.value = false
     }
 
     fun toggle3d() {
@@ -823,5 +844,6 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         private const val K_MOTO = "moto_mode"
         private const val K_WAVE = "proximity_wave"
         private const val K_EQ = "helm_eq"
+        private const val K_LAYER = "map_layer"
     }
 }

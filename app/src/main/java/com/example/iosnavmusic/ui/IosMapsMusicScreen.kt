@@ -42,6 +42,7 @@ import com.example.iosnavmusic.KeepOn
 import com.example.iosnavmusic.MapViewModel
 import com.example.iosnavmusic.NextTurn
 import com.example.iosnavmusic.ThemeMode
+import com.example.iosnavmusic.map.MapLayerType
 import kotlin.math.roundToInt
 
 private val IosBlue = Color(0xFF007AFF)
@@ -110,6 +111,13 @@ private fun KeepOn.label(): String = when (this) {
     KeepOn.OFF -> "OFF"
 }
 
+private fun MapLayerType.label(): String = when (this) {
+    MapLayerType.NORMAL -> "Normal"
+    MapLayerType.SATELLITE -> "Satelit"
+    MapLayerType.HYBRID -> "Hibrida"
+    MapLayerType.TERRAIN -> "Terrain"
+}
+
 private fun formatDistance(m: Double): String =
     if (m >= 1000.0) "%.1f km".format(m / 1000.0) else "${(m / 10.0).roundToInt() * 10} m"
 
@@ -128,6 +136,7 @@ fun IosMapsMusicScreen(
     val routeSubtitle by vm.routeSubtitle.collectAsStateWithLifecycle()
     val themeMode by vm.themeMode.collectAsStateWithLifecycle()
     val is3d by vm.is3d.collectAsStateWithLifecycle()
+    val mapLayer by vm.mapLayer.collectAsStateWithLifecycle()
     val glassAlpha by vm.glassAlpha.collectAsStateWithLifecycle()
     val borderStrength by vm.borderStrength.collectAsStateWithLifecycle()
     val cornerRadius by vm.cornerRadius.collectAsStateWithLifecycle()
@@ -145,6 +154,7 @@ fun IosMapsMusicScreen(
             vm = vm,
             p = p,
             is3d = is3d,
+            mapLayer = mapLayer,
             themeMode = themeMode,
             onMyLocation = onMyLocation,
             onOpenTuner = { showTuner = true },
@@ -517,11 +527,13 @@ private fun TelemetryLines(vm: MapViewModel, p: Palette) {
     val tracking by vm.tracking.collectAsStateWithLifecycle()
     val trip by vm.tripKm.collectAsStateWithLifecycle()
     val kmPerL by vm.fuelKmPerL.collectAsStateWithLifecycle()
+    val keyLoaded by vm.mapsKeyLoaded.collectAsStateWithLifecycle()
 
     Column {
         Text("GPS ±${accuracy.roundToInt()} m • ${if (tracking) "lacak aktif" else "lacak mati"}", fontSize = 11.sp, color = p.subText)
         Text("Bearing ${bearing?.roundToInt()?.let { "$it°" } ?: "—"}", fontSize = 11.sp, color = p.subText)
-        Text("Peta OpenFreeMap • OSRM ${osrm?.let { "$it ms" } ?: "—"}", fontSize = 11.sp, color = p.subText)
+        Text("Peta Google Maps • OSRM ${osrm?.let { "$it ms" } ?: "—"}", fontSize = 11.sp, color = p.subText)
+        Text("Maps key ${if (keyLoaded) "terpasang" else "belum diatur"}", fontSize = 11.sp, color = p.subText)
         Text(
             "Trip ${"%.2f".format(trip)} km • BBM ~${"%.2f".format(if (kmPerL > 0f) trip / kmPerL else 0.0)} L",
             fontSize = 11.sp,
@@ -730,6 +742,7 @@ private fun IosMapControls(
     vm: MapViewModel,
     p: Palette,
     is3d: Boolean,
+    mapLayer: MapLayerType,
     themeMode: ThemeMode,
     onMyLocation: () -> Unit,
     onOpenTuner: () -> Unit,
@@ -763,6 +776,19 @@ private fun IosMapControls(
                         onClick = {},
                         enabled = false
                     )
+                    MapLayerType.entries.forEach { layer ->
+                        DropdownMenuItem(
+                            text = { Text(layer.label()) },
+                            leadingIcon = {
+                                if (layer == mapLayer) Icon(Icons.Rounded.Check, null, tint = IosBlue)
+                            },
+                            onClick = {
+                                vm.setMapLayer(layer)
+                                menuOpen = false
+                            }
+                        )
+                    }
+                    HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text("Bangunan 3D") },
                         leadingIcon = {
@@ -880,7 +906,7 @@ private fun IosMapControls(
                 )
             }
             HorizontalDivider(thickness = 0.5.dp, color = p.border)
-            IconButton(onClick = { openStreetView(context, vm.activePoint()) }) {
+            IconButton(onClick = { vm.showStreetView() }) {
                 Icon(Icons.Rounded.Explore, "Street View", tint = p.text)
             }
             HorizontalDivider(thickness = 0.5.dp, color = p.border)

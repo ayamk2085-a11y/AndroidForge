@@ -14,8 +14,14 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
-        // Diisi dari env MAPS_API_KEY (GitHub Secret). Kosong = fallback aman, key tidak pernah ditulis di repo.
-        manifestPlaceholders["MAPS_API_KEY"] = System.getenv("MAPS_API_KEY") ?: ""
+        // Key dibaca dari env MAPS_API_KEY (GitHub Secret) atau local.properties. Tidak pernah ditulis literal.
+        // Jika kosong dipakai placeholder agar build tetap hijau; UI menampilkan banner.
+        manifestPlaceholders["MAPS_API_KEY"] = run {
+            val fromEnv = System.getenv("MAPS_API_KEY")
+            val fromLocal = rootProject.file("local.properties").takeIf { it.exists() }
+                ?.readLines()?.firstOrNull { it.startsWith("MAPS_API_KEY=") }?.substringAfter("=")
+            (fromEnv ?: fromLocal)?.trim()?.takeIf { it.isNotEmpty() } ?: "DEMO_KEY_NOT_SET"
+        }
     }
 
     buildTypes {
@@ -58,7 +64,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-session:1.4.1")
 
-    implementation("org.maplibre.gl:android-sdk:11.6.1")
+    implementation("com.google.android.gms:play-services-maps:19.0.0")
+    implementation("com.google.maps.android:maps-compose:4.4.1")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 }

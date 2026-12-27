@@ -1,6 +1,7 @@
 package com.example.iosnavmusic
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.Sensor
@@ -17,6 +18,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -25,16 +30,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.iosnavmusic.map.GeoPt
-import com.example.iosnavmusic.map.MapLibreMapContent
+import com.example.iosnavmusic.map.GoogleMapContent
 import com.example.iosnavmusic.map.MapRenderState
-import com.example.iosnavmusic.map.initMapLibre
 import com.example.iosnavmusic.ui.IosMapsMusicScreen
+import com.example.iosnavmusic.ui.MapsKeyBanner
 import com.example.iosnavmusic.ui.MusicSourceSheet
+import com.example.iosnavmusic.ui.StreetViewOverlay
+import com.example.iosnavmusic.ui.openStreetView
 import com.example.iosnavmusic.ui.theme.IosNavMusicTheme
 
 class MainActivity : ComponentActivity() {
@@ -42,8 +51,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // MapLibre wajib diinisialisasi sebelum MapView dibuat.
-        initMapLibre(applicationContext)
         setContent {
             AppRoot()
         }
@@ -67,6 +74,8 @@ private fun MapScreen(vm: MapViewModel, isDark: Boolean) {
     val context = LocalContext.current
 
     val is3d by vm.is3d.collectAsStateWithLifecycle()
+    val mapLayer by vm.mapLayer.collectAsStateWithLifecycle()
+    val streetOn by vm.streetViewOn.collectAsStateWithLifecycle()
     val routePoints by vm.routePoints.collectAsStateWithLifecycle()
     val markers by vm.markers.collectAsStateWithLifecycle()
     val presets by vm.presets.collectAsStateWithLifecycle()
@@ -80,16 +89,20 @@ private fun MapScreen(vm: MapViewModel, isDark: Boolean) {
     val useExternal by vm.useExternalApp.collectAsStateWithLifecycle()
     val musicState by vm.musicState.collectAsStateWithLifecycle()
     val localTracks by vm.localTracks.collectAsStateWithLifecycle()
-    val tracking by vm.tracking.collectAsStateWithLifecycle()
     val motoMode by vm.motoMode.collectAsStateWithLifecycle()
     val dimmed by vm.dimmed.collectAsStateWithLifecycle()
+    val proximityOn by vm.proximityWave.collectAsStateWithLifecycle()
+
+    // Key Google Maps dibaca dari manifest (diisi dari MAPS_API_KEY saat build).
+    val keyMissing = remember { mapsKeyMissing(context) }
+    LaunchedEffect(keyMissing) { vm.setMapsKeyLoaded(!keyMissing) }
 
     // Layar tetap menyala sesuai mode; AUTO = navigasi, lacak GPS, atau musik berputar.
     val keepOn = vm.shouldKeepScreenOn(
         navActive = routePoints.isNotEmpty(),
         playing = musicState.isPlaying
     )
-    val activity = context as? android.app.Activity
+    val activity = context as? Activity
     LaunchedEffect(keepOn) {
         activity?.window?.let { w ->
             if (keepOn) {
@@ -110,7 +123,6 @@ private fun MapScreen(vm: MapViewModel, isDark: Boolean) {
     }
 
     // Sensor kedekatan: gelombang tangan di atas sensor untuk lompat lagu / re-center.
-    val proximityOn by vm.proximityWave.collectAsStateWithLifecycle()
     DisposableEffect(proximityOn) {
         val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val sensor = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)
@@ -174,24 +186,46 @@ private fun MapScreen(vm: MapViewModel, isDark: Boolean) {
             }
         },
         mapContent = {
-            MapLibreMapContent(
-                state = MapRenderState(
-                    isDark = isDark,
-                    is3d = is3d,
-                    routePoints = routePoints,
-                    crumbs = crumbs,
-                    markers = markers,
-                    presets = presets,
-                    me = myLocation,
-                    cameraTarget = cameraTarget,
-                    cameraTick = cameraTick,
-                    cameraZoom = cameraZoom,
-                    cameraTilt = cameraTilt,
-                    cameraBearing = cameraBearing
+            Box(modifier = Modifier.fillMaxSize()) {
+                GoogleMapContent(
+                    state = MapRenderState(
+                        isDark = isDark,
+                        layer = mapLayer,
+                        is3d = is3d,
+                        routePoints = routePoints,
+                        crumbs = crumbs,
+                        markers = markers,
+                        presets = presets,
+                        me = myLocation,
+                        cameraTarget = cameraTarget,
+                        cameraTick = cameraTick,
+                        cameraZoom = cameraZoom,
+                        cameraTilt = cameraTilt,
+                        cameraBearing = cameraBearing
+                    ),
+                    modifier = Modifier.fillMaxSize()
                 )
-            )
+                if (keyMissing) {
+                    MapsKeyBanner(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(top = 8.dp, start = 130.dp, end = 70.dp)
+                    )
+                }
+            }
         }
     )
+
+    // Street View asli di dalam app, di atas peta.
+    if (streetOn) {
+        val point = vm.activePoint()
+        StreetViewOverlay(
+            point = point,
+            onClose = { vm.closeStreetView() },
+            onOpenExternal = { openStreetView(context, point) }
+        )
+    }
 
     if (showPicker) {
         MusicSourceSheet(
@@ -202,6 +236,18 @@ private fun MapScreen(vm: MapViewModel, isDark: Boolean) {
         )
     }
     PlayPermissionRequester(context = context, notifLauncher = notifLauncher, musicPlaying = musicState.isPlaying)
+}
+
+/** Key dianggap belum diatur bila meta-data kosong atau masih placeholder DEMO_KEY_NOT_SET. */
+private fun mapsKeyMissing(context: Context): Boolean {
+    val key = try {
+        context.packageManager
+            .getApplicationInfo(context.packageName, PackageManager.GET_META_DATA)
+            .metaData?.getString("com.google.android.geo.API_KEY")
+    } catch (e: Exception) {
+        null
+    }
+    return key.isNullOrBlank() || key == "DEMO_KEY_NOT_SET"
 }
 
 /** Minta izin notifikasi saat musik mulai berputar (Android 13+), tanpa menunggu tombol. */
