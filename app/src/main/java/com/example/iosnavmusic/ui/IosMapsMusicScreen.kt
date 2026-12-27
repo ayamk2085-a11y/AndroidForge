@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -20,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -37,9 +40,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.iosnavmusic.KeepOn
 import com.example.iosnavmusic.MapViewModel
+import com.example.iosnavmusic.NextTurn
 import com.example.iosnavmusic.ThemeMode
-import com.example.iosnavmusic.map.MapLayer
-import com.example.iosnavmusic.music.MusicUiState
 import kotlin.math.roundToInt
 
 private val IosBlue = Color(0xFF007AFF)
@@ -108,6 +110,9 @@ private fun KeepOn.label(): String = when (this) {
     KeepOn.OFF -> "OFF"
 }
 
+private fun formatDistance(m: Double): String =
+    if (m >= 1000.0) "%.1f km".format(m / 1000.0) else "${(m / 10.0).roundToInt() * 10} m"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IosMapsMusicScreen(
@@ -122,12 +127,13 @@ fun IosMapsMusicScreen(
     val routeTitle by vm.routeTitle.collectAsStateWithLifecycle()
     val routeSubtitle by vm.routeSubtitle.collectAsStateWithLifecycle()
     val themeMode by vm.themeMode.collectAsStateWithLifecycle()
-    val mapLayer by vm.mapLayer.collectAsStateWithLifecycle()
+    val is3d by vm.is3d.collectAsStateWithLifecycle()
     val glassAlpha by vm.glassAlpha.collectAsStateWithLifecycle()
     val borderStrength by vm.borderStrength.collectAsStateWithLifecycle()
     val cornerRadius by vm.cornerRadius.collectAsStateWithLifecycle()
     val amoled by vm.amoled.collectAsStateWithLifecycle()
     val gloveLocked by vm.gloveLocked.collectAsStateWithLifecycle()
+    val motoMode by vm.motoMode.collectAsStateWithLifecycle()
     var showTuner by rememberSaveable { mutableStateOf(false) }
 
     val p = paletteFor(isDark, amoled, glassAlpha, borderStrength)
@@ -138,7 +144,7 @@ fun IosMapsMusicScreen(
         IosMapControls(
             vm = vm,
             p = p,
-            mapLayer = mapLayer,
+            is3d = is3d,
             themeMode = themeMode,
             onMyLocation = onMyLocation,
             onOpenTuner = { showTuner = true },
@@ -158,14 +164,25 @@ fun IosMapsMusicScreen(
                     .padding(12.dp)
             )
 
-            SpeedHud(
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .safeDrawingPadding()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SpeedHud(vm = vm, p = p, radius = radius)
+                MotoPill(vm = vm, p = p)
+            }
+
+            NextTurnBanner(
                 vm = vm,
                 p = p,
                 radius = radius,
                 modifier = Modifier
-                    .align(Alignment.TopStart)
+                    .align(Alignment.TopCenter)
                     .safeDrawingPadding()
-                    .padding(12.dp)
+                    .padding(top = 12.dp, start = 150.dp, end = 72.dp)
             )
 
             // Panel kiri mengambang (aman dari punch-hole kamera)
@@ -191,6 +208,7 @@ fun IosMapsMusicScreen(
                         vm = vm,
                         p = p,
                         radius = radius,
+                        rider = motoMode,
                         onCardTap = onOpenMusicPickerOrSettings
                     )
                 }
@@ -254,14 +272,25 @@ fun IosMapsMusicScreen(
                             .padding(top = 12.dp, end = 12.dp)
                     )
 
-                    SpeedHud(
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .statusBarsPadding()
+                            .padding(start = 12.dp, top = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SpeedHud(vm = vm, p = p, radius = radius)
+                        MotoPill(vm = vm, p = p)
+                    }
+
+                    NextTurnBanner(
                         vm = vm,
                         p = p,
                         radius = radius,
                         modifier = Modifier
-                            .align(Alignment.TopStart)
+                            .align(Alignment.TopCenter)
                             .statusBarsPadding()
-                            .padding(start = 12.dp, top = 12.dp)
+                            .padding(top = 12.dp, start = 150.dp, end = 72.dp)
                     )
 
                     // Kartu musik tepat di atas peek bottom sheet, jarak 12dp.
@@ -269,6 +298,7 @@ fun IosMapsMusicScreen(
                         vm = vm,
                         p = p,
                         radius = radius,
+                        rider = motoMode,
                         onCardTap = onOpenMusicPickerOrSettings,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -280,7 +310,7 @@ fun IosMapsMusicScreen(
         }
 
         if (gloveLocked) {
-            GloveGuardOverlay(p = p, onUnlock = { vm.toggleGlove() })
+            RainLockOverlay(p = p, onUnlock = { vm.toggleGlove() })
         }
     }
 
@@ -364,6 +394,71 @@ private fun IosRouteCard(title: String, subtitle: String, p: Palette, radius: Dp
     }
 }
 
+/** Pill Mode Motor: tap untuk menyalakan/mematikan Moto Rider Mode. */
+@Composable
+private fun MotoPill(vm: MapViewModel, p: Palette) {
+    val on by vm.motoMode.collectAsStateWithLifecycle()
+    Surface(
+        onClick = { vm.toggleMoto() },
+        shape = CircleShape,
+        color = if (on) IosBlue else p.glass,
+        border = BorderStroke(0.5.dp, if (on) IosBlue else p.border),
+        shadowElevation = 4.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Rounded.Speed, null, tint = if (on) Color.White else p.text, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (on) "MOTO ON" else "MOTO OFF",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (on) Color.White else p.text
+            )
+        }
+    }
+}
+
+/** Kartu belokan berikutnya (hanya saat Mode Motor aktif dan ada rute). Teks besar untuk dibaca sekilas. */
+@Composable
+private fun NextTurnBanner(vm: MapViewModel, p: Palette, radius: Dp, modifier: Modifier = Modifier) {
+    val on by vm.motoMode.collectAsStateWithLifecycle()
+    val turn: NextTurn? by vm.nextTurn.collectAsStateWithLifecycle()
+    val t = turn
+    if (!on || t == null) return
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(radius.coerceAtMost(20.dp)),
+        color = IosBlue,
+        shadowElevation = 8.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    formatDistance(t.meters),
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Text(
+                    t.text,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
 /** HUD kecepatan + batas. Tap chip batas untuk ganti 40/60/80/100, tahan HUD untuk telemetri. */
 @Composable
 private fun SpeedHud(vm: MapViewModel, p: Palette, radius: Dp, modifier: Modifier = Modifier) {
@@ -418,16 +513,20 @@ private fun SpeedHud(vm: MapViewModel, p: Palette, radius: Dp, modifier: Modifie
 private fun TelemetryLines(vm: MapViewModel, p: Palette) {
     val accuracy by vm.accuracyM.collectAsStateWithLifecycle()
     val bearing by vm.bearingDeg.collectAsStateWithLifecycle()
-    val style by vm.activeStyle.collectAsStateWithLifecycle()
-    val token by vm.tokenPresent.collectAsStateWithLifecycle()
     val osrm by vm.lastOsrmMs.collectAsStateWithLifecycle()
     val tracking by vm.tracking.collectAsStateWithLifecycle()
+    val trip by vm.tripKm.collectAsStateWithLifecycle()
+    val kmPerL by vm.fuelKmPerL.collectAsStateWithLifecycle()
 
     Column {
         Text("GPS ±${accuracy.roundToInt()} m • ${if (tracking) "lacak aktif" else "lacak mati"}", fontSize = 11.sp, color = p.subText)
         Text("Bearing ${bearing?.roundToInt()?.let { "$it°" } ?: "—"}", fontSize = 11.sp, color = p.subText)
-        Text("Token ${if (token) "ada" else "kosong"} • Style ${style.substringAfterLast('/')}", fontSize = 11.sp, color = p.subText)
-        Text("OSRM ${osrm?.let { "$it ms" } ?: "—"}", fontSize = 11.sp, color = p.subText)
+        Text("Peta OpenFreeMap • OSRM ${osrm?.let { "$it ms" } ?: "—"}", fontSize = 11.sp, color = p.subText)
+        Text(
+            "Trip ${"%.2f".format(trip)} km • BBM ~${"%.2f".format(if (kmPerL > 0f) trip / kmPerL else 0.0)} L",
+            fontSize = 11.sp,
+            color = p.subText
+        )
     }
 }
 
@@ -436,6 +535,7 @@ private fun IosMusicCard(
     vm: MapViewModel,
     p: Palette,
     radius: Dp,
+    rider: Boolean,
     onCardTap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -492,7 +592,7 @@ private fun IosMusicCard(
                     Text(
                         state.title,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
+                        fontSize = if (rider) 16.sp else 14.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         color = p.text
@@ -505,18 +605,40 @@ private fun IosMusicCard(
                         color = p.subText
                     )
                 }
-                IconButton(onClick = { vm.previous() }, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.FastRewind, "Sebelumnya", tint = p.text)
+                if (!rider) {
+                    IconButton(onClick = { vm.previous() }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.FastRewind, "Sebelumnya", tint = p.text)
+                    }
+                    IconButton(onClick = { vm.togglePlayPause() }, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            "Play/Pause",
+                            tint = p.text
+                        )
+                    }
+                    IconButton(onClick = { vm.next() }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.FastForward, "Berikutnya", tint = p.text)
+                    }
                 }
-                IconButton(onClick = { vm.togglePlayPause() }, modifier = Modifier.size(36.dp)) {
-                    Icon(
+            }
+
+            // Mode motor: tombol XL untuk dioperasikan dengan sarung tangan.
+            if (rider) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RiderButton(Icons.Rounded.FastRewind, "Sebelumnya", 56.dp, p) { vm.previous() }
+                    RiderButton(
                         if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         "Play/Pause",
-                        tint = p.text
-                    )
-                }
-                IconButton(onClick = { vm.next() }, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.FastForward, "Berikutnya", tint = p.text)
+                        72.dp,
+                        p,
+                        filled = true
+                    ) { vm.togglePlayPause() }
+                    RiderButton(Icons.Rounded.FastForward, "Berikutnya", 56.dp, p) { vm.next() }
                 }
             }
 
@@ -543,7 +665,7 @@ private fun IosMusicCard(
             }
 
             // Kontrol lanjutan hanya untuk file MP3/URL lokal.
-            if (!useExternal) {
+            if (!useExternal && !rider) {
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     MiniChip(label = "A", selected = abA != null, p = p) { vm.setLoopA() }
@@ -556,6 +678,31 @@ private fun IosMusicCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RiderButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    size: Dp,
+    p: Palette,
+    filled: Boolean = false,
+    onClick: () -> Unit
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(if (filled) IosBlue else p.fill)
+    ) {
+        Icon(
+            icon,
+            description,
+            tint = if (filled) Color.White else p.text,
+            modifier = Modifier.size(size * 0.5f)
+        )
     }
 }
 
@@ -577,11 +724,12 @@ private fun MiniChip(label: String, selected: Boolean, p: Palette, onClick: () -
     }
 }
 
+/** Kapsul kanan atas: Layers, tema, Street View, kompas, lokasi saya, lalu salin dan bagikan. */
 @Composable
 private fun IosMapControls(
     vm: MapViewModel,
     p: Palette,
-    mapLayer: MapLayer,
+    is3d: Boolean,
     themeMode: ThemeMode,
     onMyLocation: () -> Unit,
     onOpenTuner: () -> Unit,
@@ -590,6 +738,10 @@ private fun IosMapControls(
     val context = LocalContext.current
     val breadcrumbsOn by vm.breadcrumbsOn.collectAsStateWithLifecycle()
     val telemetryOn by vm.telemetryOn.collectAsStateWithLifecycle()
+    val motoOn by vm.motoMode.collectAsStateWithLifecycle()
+    val proximityOn by vm.proximityWave.collectAsStateWithLifecycle()
+    val helmOn by vm.helmEq.collectAsStateWithLifecycle()
+    val bearing by vm.cameraBearing.collectAsStateWithLifecycle()
     var menuOpen by rememberSaveable { mutableStateOf(false) }
 
     Surface(
@@ -600,7 +752,7 @@ private fun IosMapControls(
         border = BorderStroke(0.5.dp, p.border)
     ) {
         Column(modifier = Modifier.width(48.dp)) {
-            // Menu Layers: style peta, tema, jejak, dan telemetri.
+            // Menu Layers: bangunan 3D, mode motor, tema, jejak, dan telemetri.
             Box {
                 IconButton(onClick = { menuOpen = true }) {
                     Icon(Icons.Rounded.Layers, "Layer", tint = p.text)
@@ -611,18 +763,16 @@ private fun IosMapControls(
                         onClick = {},
                         enabled = false
                     )
-                    MapLayer.entries.forEach { layer ->
-                        DropdownMenuItem(
-                            text = { Text(layer.label) },
-                            leadingIcon = {
-                                if (layer == mapLayer) Icon(Icons.Rounded.Check, null, tint = IosBlue)
-                            },
-                            onClick = {
-                                vm.setMapLayer(layer)
-                                menuOpen = false
-                            }
-                        )
-                    }
+                    DropdownMenuItem(
+                        text = { Text("Bangunan 3D") },
+                        leadingIcon = {
+                            if (is3d) Icon(Icons.Rounded.Check, null, tint = IosBlue)
+                        },
+                        onClick = {
+                            vm.toggle3d()
+                            menuOpen = false
+                        }
+                    )
                     HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text("Tema", fontWeight = FontWeight.SemiBold) },
@@ -641,6 +791,37 @@ private fun IosMapControls(
                             }
                         )
                     }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text(if (motoOn) "Mode Motor: ON" else "Mode Motor: OFF") },
+                        leadingIcon = {
+                            if (motoOn) Icon(Icons.Rounded.Check, null, tint = IosBlue)
+                        },
+                        onClick = {
+                            vm.toggleMoto()
+                            menuOpen = false
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (proximityOn) "Gelombang sensor: ON" else "Gelombang sensor: OFF") },
+                        leadingIcon = {
+                            if (proximityOn) Icon(Icons.Rounded.Check, null, tint = IosBlue)
+                        },
+                        onClick = {
+                            vm.toggleProximityWave()
+                            menuOpen = false
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (helmOn) "EQ Helm TWS: ON" else "EQ Helm TWS: OFF") },
+                        leadingIcon = {
+                            if (helmOn) Icon(Icons.Rounded.Check, null, tint = IosBlue)
+                        },
+                        onClick = {
+                            vm.toggleHelmEq()
+                            menuOpen = false
+                        }
+                    )
                     HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text(if (breadcrumbsOn) "Jejak rute: Aktif" else "Jejak rute: Nonaktif") },
@@ -699,12 +880,22 @@ private fun IosMapControls(
                 )
             }
             HorizontalDivider(thickness = 0.5.dp, color = p.border)
-            IconButton(onClick = onMyLocation) {
-                Icon(Icons.Rounded.MyLocation, "Lokasi saya", tint = IosBlue)
-            }
-            HorizontalDivider(thickness = 0.5.dp, color = p.border)
             IconButton(onClick = { openStreetView(context, vm.activePoint()) }) {
                 Icon(Icons.Rounded.Explore, "Street View", tint = p.text)
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = p.border)
+            // Kompas: panah ikut arah kamera; tap untuk kembali menghadap utara.
+            IconButton(onClick = { vm.resetNorth() }) {
+                Icon(
+                    Icons.Rounded.ArrowUpward,
+                    "Kompas",
+                    tint = p.text,
+                    modifier = Modifier.rotate(-(bearing?.toFloat() ?: 0f))
+                )
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = p.border)
+            IconButton(onClick = onMyLocation) {
+                Icon(Icons.Rounded.MyLocation, "Lokasi saya", tint = IosBlue)
             }
             HorizontalDivider(thickness = 0.5.dp, color = p.border)
             IconButton(onClick = { copyCoords(context, vm.activePoint()) }) {
@@ -718,13 +909,17 @@ private fun IosMapControls(
     }
 }
 
-/** Lock sentuhan sementara (Glove Guard). Semua sentuhan diblokir sampai ditahan 1 detik. */
+/**
+ * Kunci hujan / sarung tangan: semua sentuhan di belakang diblokir.
+ * Buka dengan menggeser slider sampai ujung kanan (tidak mungkin terbuka tanpa sengaja).
+ */
 @Composable
-private fun GloveGuardOverlay(p: Palette, onUnlock: () -> Unit) {
+private fun RainLockOverlay(p: Palette, onUnlock: () -> Unit) {
+    var slide by remember { mutableFloatStateOf(0f) }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.55f))
+            .background(Color.Black.copy(alpha = 0.6f))
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -738,24 +933,31 @@ private fun GloveGuardOverlay(p: Palette, onUnlock: () -> Unit) {
             shape = RoundedCornerShape(24.dp),
             color = p.card,
             border = BorderStroke(0.5.dp, p.border),
-            modifier = Modifier.pointerInput(Unit) {
-                detectTapGestures(onLongPress = { onUnlock() })
-            }
+            modifier = Modifier.padding(24.dp)
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp).width(280.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Icon(Icons.Rounded.Lock, null, tint = p.text)
-                Spacer(Modifier.height(8.dp))
-                Text("Glove Guard aktif", color = p.text, fontWeight = FontWeight.SemiBold)
-                Text("Tahan 1 detik untuk membuka", color = p.subText, fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                Text("Kunci hujan / sarung tangan", color = p.text, fontWeight = FontWeight.SemiBold)
+                Text("Geser ke kanan untuk membuka", color = p.subText, fontSize = 13.sp)
+                Slider(
+                    value = slide,
+                    onValueChange = {
+                        slide = it
+                        if (it >= 0.95f) onUnlock()
+                    },
+                    onValueChangeFinished = { if (slide < 0.95f) slide = 0f },
+                    colors = SliderDefaults.colors(thumbColor = IosBlue, activeTrackColor = IosBlue)
+                )
             }
         }
     }
 }
 
-/** Liquid Glass Tuner: alpha, border, sudut, AMOLED, Keep Screen On, ducking, dan diagnostik. */
+/** Liquid Glass Tuner: alpha, border, sudut, AMOLED, mode motor, Keep Screen On, ducking, perjalanan, dan diagnostik. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TunerSheet(vm: MapViewModel, onDismiss: () -> Unit) {
@@ -765,12 +967,17 @@ private fun TunerSheet(vm: MapViewModel, onDismiss: () -> Unit) {
     val amoled by vm.amoled.collectAsStateWithLifecycle()
     val keepOn by vm.keepOnMode.collectAsStateWithLifecycle()
     val duckLevel by vm.duckLevel.collectAsStateWithLifecycle()
+    val trip by vm.tripKm.collectAsStateWithLifecycle()
+    val fuel by vm.fuelKmPerL.collectAsStateWithLifecycle()
+    val motoOn by vm.motoMode.collectAsStateWithLifecycle()
+    val helmOn by vm.helmEq.collectAsStateWithLifecycle()
     val p = paletteFor(isDark = true, amoled = false, glassAlpha = 0.86f, borderStrength = 1f)
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -795,6 +1002,24 @@ private fun TunerSheet(vm: MapViewModel, onDismiss: () -> Unit) {
                 Switch(checked = amoled, onCheckedChange = { vm.setAmoled(it) })
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Mode Motor (Moto Rider)", style = MaterialTheme.typography.bodyLarge)
+                Switch(checked = motoOn, onCheckedChange = { vm.toggleMoto() })
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("EQ Helm TWS (perkiraan)", style = MaterialTheme.typography.bodyLarge)
+                Switch(checked = helmOn, onCheckedChange = { vm.toggleHelmEq() })
+            }
+
             Text("Layar tetap menyala", style = MaterialTheme.typography.labelLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 KeepOn.entries.forEach { mode ->
@@ -808,6 +1033,16 @@ private fun TunerSheet(vm: MapViewModel, onDismiss: () -> Unit) {
 
             Text("Level duck ${(duckLevel * 100).roundToInt()}% (MP3/URL lokal)", style = MaterialTheme.typography.labelLarge)
             Slider(value = duckLevel, onValueChange = { vm.setDuckLevel(it) }, valueRange = 0.25f..0.5f)
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Text("Perjalanan & BBM", style = MaterialTheme.typography.titleSmall)
+            Text("Trip ${"%.2f".format(trip)} km", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Estimasi BBM ${"%.2f".format(if (fuel > 0f) trip / fuel else 0.0)} L pada ${"%.0f".format(fuel)} km/L",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Slider(value = fuel, onValueChange = { vm.setFuelKmPerL(it) }, valueRange = 15f..60f)
+            TextButton(onClick = { vm.resetTrip() }) { Text("Reset trip") }
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Text("Diagnostik", style = MaterialTheme.typography.titleSmall)

@@ -7,13 +7,23 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.location.Location
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.media.audiofx.Equalizer
+import android.os.Build
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.iosnavmusic.map.MapLayer
+import com.example.iosnavmusic.map.GeoPt
 import com.example.iosnavmusic.map.MapMarker
 import com.example.iosnavmusic.map.MapNetwork
+import com.example.iosnavmusic.map.RouteStep
 import com.example.iosnavmusic.music.AudioPlayerManager
 import com.example.iosnavmusic.music.ExternalMusicController
 import com.example.iosnavmusic.music.LocalTrack
@@ -25,8 +35,10 @@ import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
-import com.mapbox.geojson.Point
 import java.time.LocalTime
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -41,16 +53,19 @@ enum class ThemeMode { AUTO, LIGHT, DARK }
 /** Layar tetap menyala: AUTO = saat navigasi, lacak GPS, atau musik berputar. */
 enum class KeepOn { AUTO, ON, OFF }
 
+/** Instruksi belokan berikutnya dan jaraknya dari posisi saat ini. */
+data class NextTurn(val text: String, val meters: Double)
+
 /** Pilihan batas kecepatan pada HUD (km/h). */
 val SpeedLimits = listOf(40, 60, 80, 100)
 
 private val PlaybackSpeeds = listOf(0.75f, 1f, 1.25f, 1.5f)
 
 /**
- * Menyimpan state peta, navigasi, tema, dan musik. ViewModel bertahan saat rotasi
- * (configChanges di manifest mencegah Activity di-recreate), dan ExoPlayer dibagi lewat
- * PlaybackPlayer sehingga lagu tidak berhenti saat orientasi berubah.
- * Pengaturan tuner disimpan di SharedPreferences (per perangkat).
+ * State peta, navigasi, motor, tema, dan musik. ViewModel bertahan saat rotasi
+ * (configChanges di manifest mencegah Activity di-recreate), dan ExoPlayer dibagi
+ * lewat PlaybackPlayer sehingga lagu tidak berhenti saat orientasi berubah.
+ * Pengaturan disimpan di SharedPreferences (per perangkat).
  */
 class MapViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -69,22 +84,21 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     val activeCategory = MutableStateFlow<String?>(null)
     val routeTitle = MutableStateFlow("Cari tujuan")
     val routeSubtitle = MutableStateFlow("Ketik nama tempat atau pilih kategori")
-    val routePoints = MutableStateFlow<List<Point>>(emptyList())
+    val routePoints = MutableStateFlow<List<GeoPt>>(emptyList())
     val markers = MutableStateFlow<List<MapMarker>>(emptyList())
     val presets = MutableStateFlow<List<MapMarker>>(emptyList())
-    val breadcrumbs = MutableStateFlow<List<Point>>(emptyList())
+    val crumbs = MutableStateFlow<List<GeoPt>>(emptyList())
+    val nextTurn = MutableStateFlow<NextTurn?>(null)
 
-    val myLocation = MutableStateFlow<Point?>(null)
-    val cameraTarget = MutableStateFlow<Point?>(null)
+    val myLocation = MutableStateFlow<GeoPt?>(null)
+    val cameraTarget = MutableStateFlow<GeoPt?>(null)
     val cameraTick = MutableStateFlow(0)
     val cameraZoom = MutableStateFlow(15.3)
-    val cameraPitch = MutableStateFlow(0.0)
+    val cameraTilt = MutableStateFlow(0.0)
+    val cameraBearing = MutableStateFlow<Double?>(null)
     val follow = MutableStateFlow(false)
     val tracking = MutableStateFlow(false)
-
-    val mapLayer = MutableStateFlow(MapLayer.STREETS)
-    val activeStyle = MutableStateFlow("")
-    val tokenPresent = MutableStateFlow(false)
+    val is3d = MutableStateFlow(readBool(K_3D, false))
 
     // ---------- Navigasi & telemetri ----------
     val speedKmh = MutableStateFlow(0.0)
@@ -95,6 +109,14 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     val breadcrumbsOn = MutableStateFlow(readBool(K_CRUMBS, false))
     val telemetryOn = MutableStateFlow(readBool(K_TELEMETRY, false))
     val keepOnMode = MutableStateFlow(readEnum(K_KEEP_ON, KeepOn.AUTO))
+    val tripKm = MutableStateFlow(0.0)
+    val fuelKmPerL = MutableStateFlow(readFloat(K_FUEL, 40f))
+
+    // ---------- Mode motor ----------
+    val motoMode = MutableStateFlow(readBool(K_MOTO, false))
+    val gloveLocked = MutableStateFlow(false)
+    val dimmed = MutableStateFlow(false)
+    val proximityWave = MutableStateFlow(readBool(K_WAVE, false))
 
     // ---------- Tema & tuner ----------
     val themeMode = MutableStateFlow(readEnum(K_THEME, ThemeMode.AUTO))
@@ -113,9 +135,20 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     val abB = MutableStateFlow<Long?>(null)
     val abLoopOn = MutableStateFlow(false)
     val playbackSpeed = MutableStateFlow(1f)
-    val gloveLocked = MutableStateFlow(false)
+    val helmEq = MutableStateFlow(readBool(K_EQ, false))
 
     private var searchJob: Job? = null
+    private var steps: List<RouteStep> = emptyList()
+    private var stepIndex = 0
+    private var announcedStep = -1
+    private var lastFix: GeoPt? = null
+    private var lastFixMs = 0L
+    private var stoppedSince: Long? = null
+    private var lastSharpTurnMs = 0L
+    private val track = ArrayList<GeoPt>()
+    private var equalizer: Equalizer? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
 
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
@@ -137,11 +170,29 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 delay(if (s.isPlaying) 500L else 1000L)
             }
         }
+        // Smart dim: redup saat berhenti lebih dari 45 detik, pulih saat bergerak > 8 km/h.
+        viewModelScope.launch {
+            while (isActive) {
+                delay(1000L)
+                updateDim()
+            }
+        }
         // Preset lokal: koordinat diambil dari Nominatim saat app dibuka, bukan ditulis manual.
         viewModelScope.launch {
             val kebumen = resolvePreset("Kebumen, Jawa Tengah", "Kebumen")
             val kutowinangun = resolvePreset("Kutowinangun, Kebumen", "Kutowinangun")
             presets.value = listOfNotNull(kebumen, kutowinangun)
+        }
+        tts = TextToSpeech(appCtx) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                val r = tts?.setLanguage(Locale("id", "ID"))
+                ttsReady = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
+                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) = restoreDuck()
+                    override fun onError(utteranceId: String?) = restoreDuck()
+                })
+            }
         }
     }
 
@@ -172,7 +223,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         try {
             prefs?.edit()?.apply(block)?.apply()
         } catch (e: Exception) {
-            // Penyimpanan gagal: pengaturan tetap berlaku untuk sesi ini.
+            // Gagal menyimpan: pengaturan tetap berlaku untuk sesi ini.
         }
     }
 
@@ -234,6 +285,15 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         KeepOn.AUTO -> navActive || tracking.value || playing
     }
 
+    fun setFuelKmPerL(v: Float) {
+        fuelKmPerL.value = v
+        save { putFloat(K_FUEL, v) }
+    }
+
+    fun resetTrip() {
+        tripKm.value = 0.0
+    }
+
     fun cycleSpeedLimit() {
         val i = SpeedLimits.indexOf(speedLimit.value)
         val next = SpeedLimits[(i + 1) % SpeedLimits.size]
@@ -244,10 +304,12 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleBreadcrumbs() {
         breadcrumbsOn.value = !breadcrumbsOn.value
         save { putBoolean(K_CRUMBS, breadcrumbsOn.value) }
+        crumbs.value = if (breadcrumbsOn.value) track.toList() else emptyList()
     }
 
     fun resetBreadcrumbs() {
-        breadcrumbs.value = emptyList()
+        track.clear()
+        crumbs.value = emptyList()
     }
 
     fun toggleTelemetry() {
@@ -259,22 +321,51 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         gloveLocked.value = !gloveLocked.value
     }
 
-    fun setActiveStyle(style: String) {
-        activeStyle.value = style
+    fun toggleMoto() {
+        motoMode.value = !motoMode.value
+        save { putBoolean(K_MOTO, motoMode.value) }
+        if (motoMode.value) startTracking()
+        if (!motoMode.value) {
+            dimmed.value = false
+            nextTurn.value = null
+        }
     }
 
-    fun setTokenPresent(present: Boolean) {
-        tokenPresent.value = present
+    fun toggleProximityWave() {
+        proximityWave.value = !proximityWave.value
+        save { putBoolean(K_WAVE, proximityWave.value) }
+    }
+
+    /** Gelombang di atas sensor kedekatan: lagu berikutnya bila musik berputar, jika tidak re-center. */
+    fun onProximityWave() {
+        if (!proximityWave.value) return
+        if (musicState.value.isPlaying || useExternalApp.value) next() else locateMe()
+    }
+
+    fun toggleHelmEq() {
+        helmEq.value = !helmEq.value
+        save { putBoolean(K_EQ, helmEq.value) }
+        applyEq()
+    }
+
+    /** Kompas: kembali menghadap utara (bearing 0) dengan pusat di posisi aktif. */
+    fun resetNorth() {
+        cameraBearing.value = 0.0
+        cameraTarget.value = activePoint()
+        cameraTick.value++
+    }
+
+    fun toggle3d() {
+        is3d.value = !is3d.value
+        save { putBoolean(K_3D, is3d.value) }
+        cameraTilt.value = if (is3d.value) 38.0 else 0.0
+        cameraTarget.value?.let { cameraTick.value++ }
     }
 
     // ---------- Peta ----------
 
-    fun setMapLayer(layer: MapLayer) {
-        mapLayer.value = layer
-    }
-
     /** Titik aktif untuk Street View, salin, dan bagikan: pin tujuan, lalu lokasi saya, lalu pusat Kebumen. */
-    fun activePoint(): Point = cameraTarget.value ?: myLocation.value ?: DEFAULT_CENTER
+    fun activePoint(): GeoPt = cameraTarget.value ?: myLocation.value ?: DEFAULT_CENTER
 
     fun onQueryChange(query: String) {
         searchQuery.value = query
@@ -301,6 +392,8 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         routeTitle.value = "Cari tujuan"
         routeSubtitle.value = "Ketik nama tempat atau pilih kategori"
         routePoints.value = emptyList()
+        steps = emptyList()
+        nextTurn.value = null
         lastOsrmMs.value = null
     }
 
@@ -321,22 +414,28 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 routeTitle.value = "Tidak ditemukan"
                 routeSubtitle.value = "Coba kata kunci lain"
                 routePoints.value = emptyList()
+                steps = emptyList()
                 return@launch
             }
             val route = MapNetwork.route(from, first.point)
             if (route != null) {
                 routePoints.value = route.points
+                steps = route.steps
+                stepIndex = 0
+                announcedStep = -1
                 routeSubtitle.value = "${route.durationMin} mnt • ${"%.1f".format(route.distanceKm)} km"
                 lastOsrmMs.value = route.latencyMs
             } else {
                 routePoints.value = listOf(from, first.point)
+                steps = emptyList()
                 routeSubtitle.value = "Garis lurus (rute tidak tersedia)"
                 lastOsrmMs.value = null
             }
             routeTitle.value = first.name
             follow.value = false
             cameraZoom.value = 17.0
-            cameraPitch.value = 0.0
+            cameraTilt.value = if (is3d.value) 38.0 else 0.0
+            cameraBearing.value = 0.0
             cameraTarget.value = first.point
             cameraTick.value++
         }
@@ -347,7 +446,6 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         if (!hasLocationPermission()) return
         follow.value = true
         startTracking()
-
         fused.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, CancellationTokenSource().token)
             .addOnSuccessListener { loc ->
                 if (loc != null) {
@@ -386,18 +484,39 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun onNewLocation(loc: Location) {
-        val p = Point.fromLngLat(loc.longitude, loc.latitude)
+        val p = GeoPt(loc.latitude, loc.longitude)
+        val now = System.currentTimeMillis()
         myLocation.value = p
         accuracyM.value = loc.accuracy.toDouble()
         bearingDeg.value = if (loc.hasBearing()) loc.bearing.toDouble() else null
         val kmh = if (loc.hasSpeed()) loc.speed * 3.6 else 0.0
         speedKmh.value = kmh
-        if (breadcrumbsOn.value) addCrumb(p)
+        lastFixMs = now
+
+        // Jarak perjalanan: hanya saat bergerak dan lompatan GPS kecil.
+        lastFix?.let { prev ->
+            val d = dist(prev, p)
+            if (kmh > 3.0 && d < 200.0) {
+                tripKm.value = tripKm.value + d / 1000.0
+            }
+        }
+        lastFix = p
+
+        // Jejak: selalu direkam untuk deteksi tikungan, hanya ditampilkan bila diaktifkan.
+        val last = track.lastOrNull()
+        if (last == null || dist(last, p) >= 5.0) {
+            track.add(p)
+            if (track.size > 500) track.removeAt(0)
+            if (breadcrumbsOn.value) crumbs.value = track.toList()
+        }
+
+        if (motoMode.value) checkSharpTurn(kmh, now)
+        updateNextTurn(p)
 
         if (follow.value) {
-            // Kamera adaptif: lebih dekat dan datar saat pelan, lebih jauh dan miring saat ngebut.
             cameraZoom.value = zoomForSpeed(kmh)
-            cameraPitch.value = if (kmh > 20.0) 45.0 else 0.0
+            cameraTilt.value = if (is3d.value) 38.0 else 0.0
+            cameraBearing.value = if (loc.hasBearing() && kmh > 5.0) loc.bearing.toDouble() else 0.0
             cameraTarget.value = p
             cameraTick.value++
         }
@@ -409,20 +528,134 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         else -> 15.0
     }
 
-    private fun addCrumb(p: Point) {
-        val last = breadcrumbs.value.lastOrNull()
-        if (last != null) {
-            val res = FloatArray(1)
-            Location.distanceBetween(last.latitude(), last.longitude(), p.latitude(), p.longitude(), res)
-            if (res[0] < 5f) return
+    /** Tikungan tajam: perubahan arah > 55 derajat dalam 120 m. Getar + chime singkat, debounce 20 detik. */
+    private fun checkSharpTurn(kmh: Double, now: Long) {
+        if (kmh < 15.0 || now - lastSharpTurnMs < 20_000L) return
+        if (track.size < 3) return
+        var acc = 0.0
+        var start = track.size - 1
+        while (start > 0 && acc < 120.0) {
+            acc += dist(track[start - 1], track[start])
+            start--
         }
-        breadcrumbs.value = (breadcrumbs.value + p).takeLast(500)
+        val seg = track.subList(start, track.size)
+        if (seg.size < 3) return
+        val bearings = (0 until seg.size - 1).map { bearingOf(seg[it], seg[it + 1]) }
+        var maxDiff = 0.0
+        for (i in 1 until bearings.size) maxDiff = max(maxDiff, angleDiff(bearings[i - 1], bearings[i]))
+        if (maxDiff > 55.0) {
+            lastSharpTurnMs = now
+            vibrateShort()
+            chime()
+        }
+    }
+
+    /** Instruksi belokan berikutnya dari OSRM. Langkah dilewati bila sudah dekat (< 25 m). */
+    private fun updateNextTurn(p: GeoPt) {
+        if (steps.isEmpty()) {
+            nextTurn.value = null
+            return
+        }
+        while (stepIndex < steps.size - 1 && dist(p, steps[stepIndex].point) < 25.0) stepIndex++
+        val s = steps[stepIndex]
+        val d = dist(p, s.point)
+        nextTurn.value = NextTurn(s.text, d)
+        if (d < 250.0 && announcedStep != stepIndex) {
+            announcedStep = stepIndex
+            val lead = if (d >= 50.0) "Dalam ${d.toInt()} meter, " else ""
+            speak(lead + s.text)
+        }
+    }
+
+    private fun updateDim() {
+        if (!motoMode.value) {
+            dimmed.value = false
+            stoppedSince = null
+            return
+        }
+        val now = System.currentTimeMillis()
+        // GPS yang diam sering tidak mengirim update: anggap 0 km/h bila data sudah lama.
+        val v = if (now - lastFixMs > 10_000L) 0.0 else speedKmh.value
+        if (v <= 0.5) {
+            val since = stoppedSince ?: now.also { stoppedSince = it }
+            if (now - since > 45_000L) dimmed.value = true
+        } else {
+            stoppedSince = null
+            if (v > 8.0) dimmed.value = false
+        }
+    }
+
+    // ---------- Notifikasi suara & getar ----------
+
+    private fun speak(text: String) {
+        if (!ttsReady) {
+            chime()
+            return
+        }
+        if (!useExternalApp.value) local.setVolume(duckLevel.value)
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nav-${System.nanoTime()}")
+    }
+
+    private fun restoreDuck() {
+        viewModelScope.launch(Dispatchers.Main) {
+            if (!useExternalApp.value) local.setVolume(if (ducked.value) duckLevel.value else 1f)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun vibrateShort() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = appCtx.getSystemService(VibratorManager::class.java)
+                vm.defaultVibrator.vibrate(VibrationEffect.createOneShot(250L, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                val v = appCtx.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                v.vibrate(VibrationEffect.createOneShot(250L, VibrationEffect.DEFAULT_AMPLITUDE))
+            }
+        } catch (e: Exception) {
+            // Perangkat tanpa getar: diabaikan.
+        }
+    }
+
+    private fun chime() {
+        try {
+            val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
+            tg.startTone(ToneGenerator.TONE_PROP_BEEP, 200)
+            viewModelScope.launch {
+                delay(400L)
+                tg.release()
+            }
+        } catch (e: Exception) {
+            // Chime gagal: tidak mengganggu navigasi.
+        }
+    }
+
+    // ---------- Geometri ----------
+
+    private fun dist(a: GeoPt, b: GeoPt): Double {
+        val r = FloatArray(1)
+        Location.distanceBetween(a.lat, a.lng, b.lat, b.lng, r)
+        return r[0].toDouble()
+    }
+
+    private fun bearingOf(a: GeoPt, b: GeoPt): Double {
+        val r = FloatArray(2)
+        Location.distanceBetween(a.lat, a.lng, b.lat, b.lng, r)
+        return r[1].toDouble()
+    }
+
+    private fun angleDiff(a: Double, b: Double): Double {
+        var d = abs(a - b) % 360.0
+        if (d > 180.0) d = 360.0 - d
+        return d
     }
 
     // ---------- Musik ----------
 
     fun setUseExternal(external: Boolean) {
         useExternalApp.value = external
+        if (external) equalizer?.release().also { equalizer = null }
     }
 
     fun hasNotificationAccess(): Boolean = ext.hasNotificationAccess()
@@ -439,8 +672,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         useExternalApp.value = false
         MusicPlaybackService.start(appCtx)
         local.playSource(track.uri, track.title, track.artist)
-        applyLocalAudio()
-        resetLoop()
+        afterLocalStart()
     }
 
     fun playStreamUrl(url: String) {
@@ -449,25 +681,54 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         useExternalApp.value = false
         MusicPlaybackService.start(appCtx)
         local.playStreamUrl(clean)
-        applyLocalAudio()
-        resetLoop()
+        afterLocalStart()
     }
 
-    private fun applyLocalAudio() {
+    private fun afterLocalStart() {
+        resetLoop()
         local.setVolume(if (ducked.value) duckLevel.value else 1f)
         local.setSpeed(playbackSpeed.value)
+        applyEq()
+    }
+
+    /** Preset EQ sederhana. "Helm TWS" = dorongan bass dan presensi (perkiraan, bukan profil resmi). */
+    private fun applyEq() {
+        equalizer?.release()
+        equalizer = null
+        if (!helmEq.value || useExternalApp.value) return
+        try {
+            val sid = local.audioSessionId()
+            if (sid == 0) return
+            val e = Equalizer(0, sid)
+            e.enabled = true
+            val range = e.bandLevelRange
+            val minL = range[0].toInt()
+            val maxL = range[1].toInt()
+            for (band in 0 until e.numberOfBands.toInt()) {
+                val hz = e.getCenterFreq(band.toShort()) / 1000
+                val db = when {
+                    hz < 250 -> 3
+                    hz in 1000..4000 -> 2
+                    else -> 0
+                }
+                e.setBandLevel(band.toShort(), (db * 100).coerceIn(minL, maxL).toShort())
+            }
+            equalizer = e
+        } catch (ex: Exception) {
+            equalizer = null
+        }
     }
 
     /** Duck manual. Hanya berlaku untuk MP3/URL lokal, tidak untuk Spotify/YTM. */
     fun toggleDuck() {
         ducked.value = !ducked.value
-        local.setVolume(if (ducked.value) duckLevel.value else 1f)
+        if (!useExternalApp.value) local.setVolume(if (ducked.value) duckLevel.value else 1f)
     }
 
     fun setDuckLevel(v: Float) {
         duckLevel.value = v
         save { putFloat(K_DUCK, v) }
-        if (ducked.value) local.setVolume(v)
+        if (ducked.value && !useExternalApp.value) local.setVolume(v)
     }
 
     fun cyclePlaybackSpeed() {
@@ -535,12 +796,16 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         stopTracking()
+        equalizer?.release()
+        equalizer = null
+        tts?.shutdown()
+        tts = null
         super.onCleared()
     }
 
     companion object {
         /** Pusat Kebumen (perkiraan) sebagai fallback bila lokasi GPS belum ada. */
-        val DEFAULT_CENTER: Point = Point.fromLngLat(109.6553, -7.6705)
+        val DEFAULT_CENTER = GeoPt(-7.6705, 109.6553)
 
         private const val PREFS = "iosnav_settings"
         private const val K_THEME = "theme"
@@ -553,5 +818,10 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         private const val K_DUCK = "duck_level"
         private const val K_CRUMBS = "breadcrumbs"
         private const val K_TELEMETRY = "telemetry"
+        private const val K_3D = "is_3d"
+        private const val K_FUEL = "fuel_km_per_l"
+        private const val K_MOTO = "moto_mode"
+        private const val K_WAVE = "proximity_wave"
+        private const val K_EQ = "helm_eq"
     }
 }

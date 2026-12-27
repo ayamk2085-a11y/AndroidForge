@@ -191,6 +191,8 @@ class AudioPlayerManager(private val context: Context) {
         player.setPlaybackSpeed(speed)
     }
 
+    fun audioSessionId(): Int = player.audioSessionId
+
     fun positionMs(): Long = player.currentPosition.coerceAtLeast(0L)
 
     fun seekBy(deltaMs: Long) {

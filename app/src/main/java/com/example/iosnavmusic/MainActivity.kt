@@ -1,9 +1,12 @@
 package com.example.iosnavmusic
 
 import android.Manifest
-import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -14,27 +17,22 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.iosnavmusic.map.MapboxMapContent
-import com.example.iosnavmusic.map.effectiveStyle
+import com.example.iosnavmusic.map.GeoPt
+import com.example.iosnavmusic.map.MapLibreMapContent
+import com.example.iosnavmusic.map.MapRenderState
+import com.example.iosnavmusic.map.initMapLibre
 import com.example.iosnavmusic.ui.IosMapsMusicScreen
 import com.example.iosnavmusic.ui.MusicSourceSheet
 import com.example.iosnavmusic.ui.theme.IosNavMusicTheme
@@ -44,6 +42,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // MapLibre wajib diinisialisasi sebelum MapView dibuat.
+        initMapLibre(applicationContext)
         setContent {
             AppRoot()
         }
@@ -66,35 +66,30 @@ fun AppRoot(vm: MapViewModel = viewModel()) {
 private fun MapScreen(vm: MapViewModel, isDark: Boolean) {
     val context = LocalContext.current
 
-    val mapLayer by vm.mapLayer.collectAsStateWithLifecycle()
-    val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
+    val is3d by vm.is3d.collectAsStateWithLifecycle()
     val routePoints by vm.routePoints.collectAsStateWithLifecycle()
     val markers by vm.markers.collectAsStateWithLifecycle()
     val presets by vm.presets.collectAsStateWithLifecycle()
-    val breadcrumbs by vm.breadcrumbs.collectAsStateWithLifecycle()
+    val crumbs by vm.crumbs.collectAsStateWithLifecycle()
+    val myLocation by vm.myLocation.collectAsStateWithLifecycle()
     val cameraTarget by vm.cameraTarget.collectAsStateWithLifecycle()
     val cameraTick by vm.cameraTick.collectAsStateWithLifecycle()
     val cameraZoom by vm.cameraZoom.collectAsStateWithLifecycle()
-    val cameraPitch by vm.cameraPitch.collectAsStateWithLifecycle()
+    val cameraTilt by vm.cameraTilt.collectAsStateWithLifecycle()
+    val cameraBearing by vm.cameraBearing.collectAsStateWithLifecycle()
     val useExternal by vm.useExternalApp.collectAsStateWithLifecycle()
     val musicState by vm.musicState.collectAsStateWithLifecycle()
     val localTracks by vm.localTracks.collectAsStateWithLifecycle()
-    val keepOnMode by vm.keepOnMode.collectAsStateWithLifecycle()
+    val tracking by vm.tracking.collectAsStateWithLifecycle()
+    val motoMode by vm.motoMode.collectAsStateWithLifecycle()
+    val dimmed by vm.dimmed.collectAsStateWithLifecycle()
 
-    val hasMapboxToken = remember { context.getString(R.string.mapbox_access_token).isNotBlank() }
-    val activeStyle = effectiveStyle(mapLayer, isDark)
-
-    LaunchedEffect(activeStyle) { vm.setActiveStyle(activeStyle) }
-    LaunchedEffect(hasMapboxToken) { vm.setTokenPresent(hasMapboxToken) }
-
-    // Layar tetap menyala sesuai mode: AUTO = saat navigasi, lacak GPS, atau musik berputar.
-    val navActive = routePoints.isNotEmpty()
-    val keepOn = when (keepOnMode) {
-        KeepOn.ON -> true
-        KeepOn.OFF -> false
-        KeepOn.AUTO -> navActive || musicState.isPlaying
-    }
-    val activity = context as? Activity
+    // Layar tetap menyala sesuai mode; AUTO = navigasi, lacak GPS, atau musik berputar.
+    val keepOn = vm.shouldKeepScreenOn(
+        navActive = routePoints.isNotEmpty(),
+        playing = musicState.isPlaying
+    )
+    val activity = context as? android.app.Activity
     LaunchedEffect(keepOn) {
         activity?.window?.let { w ->
             if (keepOn) {
@@ -103,6 +98,36 @@ private fun MapScreen(vm: MapViewModel, isDark: Boolean) {
                 w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
+    }
+
+    // Smart Dim: kecerahan layar diturunkan saat berhenti lama di mode motor.
+    LaunchedEffect(dimmed, motoMode) {
+        activity?.window?.let { w ->
+            val lp = w.attributes
+            lp.screenBrightness = if (motoMode && dimmed) 0.05f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            w.attributes = lp
+        }
+    }
+
+    // Sensor kedekatan: gelombang tangan di atas sensor untuk lompat lagu / re-center.
+    val proximityOn by vm.proximityWave.collectAsStateWithLifecycle()
+    DisposableEffect(proximityOn) {
+        val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val sensor = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+        var wasNear = false
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val max = sensor?.maximumRange ?: 5f
+                val near = event.values[0] < max
+                if (wasNear && !near) vm.onProximityWave()
+                wasNear = near
+            }
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        }
+        if (proximityOn && sensor != null) {
+            sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+        }
+        onDispose { sm.unregisterListener(listener) }
     }
 
     var showPicker by rememberSaveable { mutableStateOf(false) }
@@ -149,26 +174,25 @@ private fun MapScreen(vm: MapViewModel, isDark: Boolean) {
             }
         },
         mapContent = {
-            if (hasMapboxToken) {
-                MapboxMapContent(
-                    layer = mapLayer,
+            MapLibreMapContent(
+                state = MapRenderState(
                     isDark = isDark,
+                    is3d = is3d,
                     routePoints = routePoints,
+                    crumbs = crumbs,
                     markers = markers,
                     presets = presets,
-                    breadcrumbs = breadcrumbs,
+                    me = myLocation,
                     cameraTarget = cameraTarget,
                     cameraTick = cameraTick,
                     cameraZoom = cameraZoom,
-                    cameraPitch = cameraPitch
+                    cameraTilt = cameraTilt,
+                    cameraBearing = cameraBearing
                 )
-            } else {
-                MapTokenMissing()
-            }
+            )
         }
     )
 
-    // Notifikasi izin dipanggil saat tombol play ditekan, sama seperti sebelumnya.
     if (showPicker) {
         MusicSourceSheet(
             tracks = localTracks,
@@ -211,18 +235,5 @@ private fun askNotificationPermission(
         PackageManager.PERMISSION_GRANTED
     ) {
         launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
-}
-
-@Composable
-private fun MapTokenMissing() {
-    Box(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            "Token Mapbox belum diatur.\nTambahkan GitHub Secret MAPBOX_ACCESS_TOKEN lalu build ulang.",
-            style = MaterialTheme.typography.bodyLarge
-        )
     }
 }
