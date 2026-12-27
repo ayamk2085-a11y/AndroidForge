@@ -43,7 +43,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Composable
-fun ParentPairingScreen(container: AppContainer) {
+fun ParentPairingScreen(container: AppContainer, onOpenDashboard: (() -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     var familyId by remember { mutableStateOf<String?>(null) }
     var payload by remember { mutableStateOf<QrPayload?>(null) }
@@ -145,12 +145,17 @@ fun ParentPairingScreen(container: AppContainer) {
             Text("Buat kode baru", color = TextPrimary, style = MaterialTheme.typography.labelLarge)
         }
 
-        GlassCard(Modifier.fillMaxWidth()) {
-            Text(
-                "Dashboard pemantauan akan tersedia pada tahap berikutnya.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary
-            )
+        if (onOpenDashboard != null && !familyId.isNullOrBlank()) {
+            GlassPill(
+                selected = true,
+                modifier = Modifier.clickable { onOpenDashboard() }
+            ) {
+                Text(
+                    "Buka Dashboard Pemantauan",
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
         }
     }
 }

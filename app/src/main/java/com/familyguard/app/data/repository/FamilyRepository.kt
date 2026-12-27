@@ -10,6 +10,7 @@ interface FamilyRepository {
     suspend fun redeemPairingCode(familyId: String, code: String): Result<PairingCode>
     suspend fun registerChild(familyId: String, pairingCode: String, childName: String): Result<String>
 
+    fun observeChildren(familyId: String): Flow<List<ChildProfile>>
     fun observeChildStatus(familyId: String, childId: String): Flow<ChildStatus?>
     fun observeActivityLog(familyId: String, childId: String): Flow<List<ActivityLogEntry>>
     fun observeChatThreads(familyId: String, childId: String): Flow<List<ChatThread>>

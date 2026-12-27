@@ -22,11 +22,14 @@ class MockFamilyRepository : FamilyRepository {
         childName: String
     ): Result<String> = Result.success(MockBackend.newId())
 
+    override fun observeChildren(familyId: String): Flow<List<ChildProfile>> =
+        MockBackend.childrenFlow()
+
     override fun observeChildStatus(familyId: String, childId: String): Flow<ChildStatus?> =
         MockBackend.statusFlow()
 
     override fun observeActivityLog(familyId: String, childId: String): Flow<List<ActivityLogEntry>> =
-        flowOf(emptyList())
+        MockBackend.activitiesFlow()
 
     override fun observeChatThreads(familyId: String, childId: String): Flow<List<ChatThread>> =
         MockBackend.threadsFlow()
@@ -35,10 +38,10 @@ class MockFamilyRepository : FamilyRepository {
         familyId: String,
         childId: String,
         threadId: String
-    ): Flow<List<ChatMessage>> = flowOf(emptyList())
+    ): Flow<List<ChatMessage>> = MockBackend.messagesFlow(threadId)
 
     override fun observeStream(familyId: String, childId: String): Flow<StreamSession?> =
-        flowOf(StreamSession(StreamStatus.STOPPED))
+        MockBackend.streamFlow()
 
     override fun observeIceCandidates(
         familyId: String,
@@ -80,13 +83,13 @@ class MockFamilyRepository : FamilyRepository {
         childId: String,
         sessionId: String,
         status: StreamStatus
-    ): Result<Unit> = Result.success(Unit)
+    ): Result<Unit> = Result.success(MockBackend.resetStream(sessionId, status))
 
     override suspend fun updateStream(
         familyId: String,
         childId: String,
         session: StreamSession
-    ): Result<Unit> = Result.success(Unit)
+    ): Result<Unit> = Result.success(MockBackend.updateStream(session))
 
     override suspend fun addIceCandidate(
         familyId: String,

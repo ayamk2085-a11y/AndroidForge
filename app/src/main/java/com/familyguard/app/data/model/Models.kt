@@ -9,6 +9,12 @@ enum class IceSide(val wire: String) { PARENT("parent"), CHILD("child") }
 
 data class Family(val familyId: String, val createdAt: Long)
 
+data class ChildProfile(
+    val childId: String,
+    val name: String,
+    val registeredAt: Long
+)
+
 data class ChildStatus(
     val childId: String,
     val appPackage: String?,

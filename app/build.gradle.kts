@@ -89,13 +89,12 @@ dependencies {
     implementation(libs.camerax.camera2)
     implementation(libs.camerax.lifecycle)
     implementation(libs.camerax.view)
+    implementation("com.google.guava:guava:33.3.1-android")
     implementation(libs.mlkit.barcode)
     implementation(libs.zxing.core)
 
     implementation(libs.stream.webrtc)
     implementation(libs.accompanist.permissions)
-    // ListenableFuture dari ProcessCameraProvider.getInstance() membutuhkan Guava di compile classpath
-    implementation("com.google.guava:guava:33.3.1-android")
 }
 
 // google-services.json bersifat opsional: build tetap hijau tanpa file ini (mode mock)

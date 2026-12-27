@@ -58,7 +58,7 @@ class ScreenStreamController(
 
     fun start(mediaProjection: MediaProjection, remoteOfferSdp: String? = null) {
         if (disposed.get()) return
-        ensureFactoryInitialized(appContext)
+        WebRtcConfig.ensureInitialized(appContext)
 
         val egl = EglBase.create()
         eglBase = egl
@@ -360,14 +360,5 @@ class ScreenStreamController(
         private const val MAX_LONG_SIDE = 1280
         private const val MAX_FPS = 15
 
-        private val factoryInitialized = AtomicBoolean(false)
-
-        private fun ensureFactoryInitialized(context: Context) {
-            if (!factoryInitialized.compareAndSet(false, true)) return
-            val options = PeerConnectionFactory.InitializationOptions.builder(context)
-                .setEnableInternalTracer(false)
-                .createInitializationOptions()
-            PeerConnectionFactory.initialize(options)
-        }
     }
 }

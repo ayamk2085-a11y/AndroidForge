@@ -79,6 +79,21 @@ class FirebaseFamilyRepository(
         childDoc.id
     }
 
+    override fun observeChildren(familyId: String): Flow<List<ChildProfile>> = callbackFlow {
+        val reg = familyRef(familyId).collection("children")
+            .orderBy("registeredAt", Query.Direction.ASCENDING)
+            .addSnapshotListener { snap, _ ->
+                trySend(snap?.documents?.map { d ->
+                    ChildProfile(
+                        childId = d.id,
+                        name = d.getString("name").orEmpty().ifBlank { "Perangkat Anak" },
+                        registeredAt = d.getLong("registeredAt") ?: 0L
+                    )
+                }.orEmpty())
+            }
+        awaitClose { reg.remove() }
+    }
+
     override fun observeChildStatus(familyId: String, childId: String): Flow<ChildStatus?> = callbackFlow {
         val reg = childRef(familyId, childId).collection("status").document("current")
             .addSnapshotListener { snap, _ ->

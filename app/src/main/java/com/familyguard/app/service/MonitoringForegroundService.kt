@@ -1,5 +1,6 @@
 package com.familyguard.app.service
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,17 +12,21 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.familyguard.app.FamilyGuardApp
 import com.familyguard.app.MainActivity
 import com.familyguard.app.data.model.AppMode
 import com.familyguard.app.data.model.ScreenState
+import com.familyguard.app.data.model.StreamStatus
+import com.familyguard.app.messaging.FamilyMessagingService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,6 +43,8 @@ class MonitoringForegroundService : Service() {
     private val serviceScope = CoroutineScope(serviceJob + Dispatchers.IO)
 
     private var pollJob: Job? = null
+    private var streamRequestJob: Job? = null
+    private var lastNotifiedStreamSessionId: String = ""
     private var receiverRegistered = false
     private var lastEventTimeMs = 0L
     private var lastReportedBattery = -1
@@ -114,12 +121,19 @@ class MonitoringForegroundService : Service() {
                 ScreenState.LOCKED
             }
             ForegroundAppCoordinator.onScreenStateChanged(applicationContext, initialState)
+            val familyId = prefs.familyId.first().orEmpty()
+            val childId = prefs.childId.first().orEmpty()
+            if (familyId.isNotBlank() && childId.isNotBlank()) {
+                startStreamRequestObserver(app, familyId, childId)
+            }
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
         stopFallbackPolling()
+        streamRequestJob?.cancel()
+        streamRequestJob = null
         unregisterSystemReceiver()
         serviceScope.cancel()
         super.onDestroy()
@@ -230,6 +244,76 @@ class MonitoringForegroundService : Service() {
         }
     }
 
+    private fun startStreamRequestObserver(app: FamilyGuardApp, familyId: String, childId: String) {
+        if (streamRequestJob?.isActive == true) return
+        streamRequestJob = serviceScope.launch {
+            app.container.repo.observeStream(familyId, childId).collect { session ->
+                if (session == null || session.status != StreamStatus.REQUESTED) return@collect
+                val sid = session.sessionId
+                if (sid.isBlank() || sid == lastNotifiedStreamSessionId) return@collect
+                lastNotifiedStreamSessionId = sid
+                showStreamRequestNotification(sid)
+            }
+        }
+    }
+
+    private fun showStreamRequestNotification(sessionId: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            Log.w(TAG, "Izin POST_NOTIFICATIONS belum diberikan; notifikasi permintaan layar dilewati")
+            return
+        }
+
+        val nm = getSystemService(NotificationManager::class.java)
+        if (nm != null && nm.getNotificationChannel(FamilyMessagingService.CHANNEL_ID) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    FamilyMessagingService.CHANNEL_ID,
+                    "Permintaan & peringatan",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Notifikasi permintaan berbagi layar dan peringatan penting"
+                }
+            )
+        }
+
+        val intent = Intent(this, MediaProjectionRequestActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
+            putExtra(FamilyMessagingService.EXTRA_SESSION_ID, sessionId)
+        }
+
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            REQUEST_CODE_STREAM_PERMISSION,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(this, FamilyMessagingService.CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Permintaan Lihat Layar Live")
+            .setContentText("Ketuk untuk menyetujui atau menolak berbagi layar dengan orang tua.")
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(this).notify(STREAM_REQUEST_NOTIFICATION_ID, notification)
+        }.onFailure {
+            Log.w(TAG, "Gagal menampilkan notifikasi permintaan layar", it)
+        }
+    }
+
     private fun buildNotification(): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -269,6 +353,8 @@ class MonitoringForegroundService : Service() {
         const val CHANNEL_ID = "familyguard_monitor"
         private const val NOTIFICATION_ID = 1001
         private const val REQUEST_CODE_OPEN = 1001
+        private const val REQUEST_CODE_STREAM_PERMISSION = 4001
+        private const val STREAM_REQUEST_NOTIFICATION_ID = 4001
         private const val POLL_INTERVAL_MS = 4_000L
         private const val INITIAL_LOOKBACK_MS = 60_000L
         private const val MAX_LOOKBACK_MS = 5 * 60_000L
