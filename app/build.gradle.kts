@@ -94,6 +94,8 @@ dependencies {
 
     implementation(libs.stream.webrtc)
     implementation(libs.accompanist.permissions)
+    // ListenableFuture dari ProcessCameraProvider.getInstance() membutuhkan Guava di compile classpath
+    implementation("com.google.guava:guava:33.3.1-android")
 }
 
 // google-services.json bersifat opsional: build tetap hijau tanpa file ini (mode mock)

@@ -39,7 +39,7 @@ object PermissionChecks {
             ),
             notificationListener = containsComponent(
                 context,
-                Settings.Secure.ENABLED_NOTIFICATION_LISTENERS,
+                "enabled_notification_listeners",
                 "$pkg$LISTENER_CLASS"
             ),
             batteryUnrestricted = isBatteryUnrestricted(context),
