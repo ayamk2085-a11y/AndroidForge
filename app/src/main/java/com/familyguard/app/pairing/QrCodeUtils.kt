@@ -15,10 +15,17 @@ data class QrPayload(val familyId: String, val code: String) {
     companion object {
         private val codeRegex = Regex("^[A-Z0-9]{6,8}$")
 
+        fun fromManual(familyId: String, code: String): QrPayload? {
+            val cleanFid = familyId.trim()
+            val cleanCode = code.trim().uppercase()
+            return if (cleanFid.isBlank() || !codeRegex.matches(cleanCode)) null
+            else QrPayload(cleanFid, cleanCode)
+        }
+
         fun parse(raw: String): QrPayload? = runCatching {
-            val obj = JSONObject(raw)
-            val fid = obj.getString("familyId")
-            val code = obj.getString("code")
+            val obj = JSONObject(raw.trim())
+            val fid = obj.optString("familyId").trim()
+            val code = obj.optString("code").trim().uppercase()
             if (fid.isBlank() || !codeRegex.matches(code)) null else QrPayload(fid, code)
         }.getOrNull()
     }
@@ -31,7 +38,7 @@ object QrCodeUtils {
             BarcodeFormat.QR_CODE,
             size,
             size,
-            mapOf(EncodeHintType.MARGIN to 1)
+            mapOf(EncodeHintType.MARGIN to 2)
         )
         val pixels = IntArray(size * size)
         for (y in 0 until size) {
