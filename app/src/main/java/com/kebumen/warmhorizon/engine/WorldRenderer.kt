@@ -39,7 +39,8 @@ class WorldRenderer(
 
     private lateinit var litMaterial: Material
     private lateinit var waterMaterial: Material
-    private lateinit var cropMaterial: Material
+    private val cropMaterials = mutableListOf<Material>()
+    private val cropStageApplied = IntArray(8) { -1 }
     private lateinit var assetLoader: AssetLoader
     private lateinit var resourceLoader: ResourceLoader
 
@@ -48,7 +49,6 @@ class WorldRenderer(
     private var indirectLight: IndirectLight? = null
     private var playerEntity = 0
     private val cropEntities = mutableListOf<Int>()
-    private val cropMaterialInstances = mutableListOf<MaterialInstance>()
     private val boatEntities = mutableListOf<Triple<Int, Float, Float>>()
     private val restorationEntities = mutableMapOf<String, MutableList<Int>>()
     private val shownRestorations = mutableSetOf<String>()
@@ -81,7 +81,7 @@ class WorldRenderer(
         // Material PBR vertex-color dibangun on-device lewat filamat
         litMaterial = createLitMaterial(transparent = false)
         waterMaterial = createLitMaterial(transparent = true)
-        cropMaterial = createCropMaterial()
+        CropStage.values().forEach { cropMaterials.add(createCropMaterial(it)) }
 
         val provider: MaterialProvider = UbershaderProvider(engine)
         assetLoader = AssetLoader(engine, provider, EntityManager.get())
@@ -137,7 +137,7 @@ class WorldRenderer(
             .material(code)
             .shading(MaterialBuilder.Shading.LIT)
             .blending(if (transparent) MaterialBuilder.BlendingMode.TRANSPARENT else MaterialBuilder.BlendingMode.OPAQUE)
-            .require(VertexBuffer.VertexAttribute.COLOR)
+            .require(MaterialBuilder.VertexAttribute.COLOR)
             .targetApi(MaterialBuilder.TargetApi.OPENGL)
             .platform(MaterialBuilder.Platform.MOBILE)
             .build()
@@ -146,28 +146,28 @@ class WorldRenderer(
         return Material.Builder().payload(pkg.buffer, pkg.buffer.remaining()).build(engine)
     }
 
-    /** Material sawah: warna vertex dikalikan parameter `tint` agar warna petak bisa berganti per tahap. */
-    private fun createCropMaterial(): Material {
+    /** Satu material statis per tahap sawah: warna tahap dikalikan ke vertex color. */
+    private fun createCropMaterial(stage: CropStage): Material {
+        val c = cropTint(stage)
         val code = """
             void material(inout MaterialInputs material) {
                 prepareMaterial(material);
-                material.baseColor = getColor() * materialParams.tint;
+                material.baseColor = getColor() * vec4(${c[0]}, ${c[1]}, ${c[2]}, 1.0);
                 material.roughness = 0.9;
                 material.metallic = 0.0;
             }
         """.trimIndent()
 
         val pkg: MaterialPackage = MaterialBuilder()
-            .name("kebumen_crop")
+            .name("kebumen_crop_${stage.name.lowercase()}")
             .material(code)
             .shading(MaterialBuilder.Shading.LIT)
             .blending(MaterialBuilder.BlendingMode.OPAQUE)
-            .parameter(MaterialBuilder.ParameterType.FLOAT4, "tint")
-            .require(VertexBuffer.VertexAttribute.COLOR)
+            .require(MaterialBuilder.VertexAttribute.COLOR)
             .targetApi(MaterialBuilder.TargetApi.OPENGL)
             .platform(MaterialBuilder.Platform.MOBILE)
             .build()
-        check(pkg.isValid) { "filamat gagal mengompilasi material sawah" }
+        check(pkg.isValid) { "filamat gagal mengompilasi material sawah ${stage.name}" }
 
         return Material.Builder().payload(pkg.buffer, pkg.buffer.remaining()).build(engine)
     }
@@ -260,13 +260,13 @@ class WorldRenderer(
             spawnMesh(MeshFactory.buildPrism(2.9f, 0.2f, 1.5f, 4, floatArrayOf(0.73f, 0.33f, 0.21f, 1f)), mat, tx, ty + 1.9f, tz, (PI / 4).toFloat())
         }
 
-        // 6. 8 Petak Sawah Kutowinangun. Vertex putih; warna asli diatur `tint` per tahap di renderFrame.
+        // 6. 8 Petak Sawah Kutowinangun. Material per tahap; diganti di renderFrame saat tahap berubah.
         state.crops.forEach { plot ->
-            val mi = cropMaterial.createInstance()
-            cropMaterialInstances.add(mi)
             val py = KebumenWorld.terrainHeight(plot.worldX, plot.worldZ)
-            val e = spawnMesh(MeshFactory.buildBox(1.85f, 0.18f, 1.9f, floatArrayOf(1f, 1f, 1f, 1f)), mi, plot.worldX, py + 0.02f, plot.worldZ, castShadow = false)
+            val stageMat = cropMaterials[plot.stage.ordinal].defaultInstance
+            val e = spawnMesh(MeshFactory.buildBox(1.85f, 0.18f, 1.9f, floatArrayOf(1f, 1f, 1f, 1f)), stageMat, plot.worldX, py + 0.02f, plot.worldZ, castShadow = false)
             cropEntities.add(e)
+            cropStageApplied[plot.id] = plot.stage.ordinal
         }
 
         // 7. Fasilitas desa hasil restorasi (tersembunyi sampai proyek selesai)
@@ -352,9 +352,17 @@ class WorldRenderer(
         // Sawah: tinggi tanaman & warna mengikuti tahap
         state.crops.forEachIndexed { idx, plot ->
             val e = cropEntities.getOrNull(idx) ?: return@forEachIndexed
-            val mi = cropMaterialInstances.getOrNull(idx) ?: return@forEachIndexed
-            val c = cropTint(plot.stage)
-            mi.setParameter("tint", c[0], c[1], c[2], c[3])
+
+            // Ganti material hanya saat tahap berubah
+            if (cropStageApplied[plot.id] != plot.stage.ordinal) {
+                cropStageApplied[plot.id] = plot.stage.ordinal
+                val ri = engine.renderableManager.getInstance(e)
+                if (ri != 0) {
+                    engine.renderableManager.setMaterialInstanceAt(
+                        ri, 0, cropMaterials[plot.stage.ordinal].defaultInstance
+                    )
+                }
+            }
 
             val py = KebumenWorld.terrainHeight(plot.worldX, plot.worldZ)
             val sy = when (plot.stage) {
@@ -458,10 +466,9 @@ class WorldRenderer(
             engine.destroyVertexBuffer(vb)
             engine.destroyIndexBuffer(ib)
         }
-        cropMaterialInstances.forEach { engine.destroyMaterialInstance(it) }
+        cropMaterials.forEach { engine.destroyMaterial(it) }
         engine.destroyMaterial(litMaterial)
         engine.destroyMaterial(waterMaterial)
-        engine.destroyMaterial(cropMaterial)
         skybox?.let { engine.destroySkybox(it) }
         indirectLight?.let { engine.destroyIndirectLight(it) }
         swapChain?.let { engine.destroySwapChain(it) }

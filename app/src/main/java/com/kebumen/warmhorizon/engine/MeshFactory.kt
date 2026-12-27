@@ -52,7 +52,7 @@ class MeshData(
 
         val ib = IndexBuffer.Builder()
             .indexCount(indices.size)
-            .bufferType(IndexBuffer.IndexType.UINT)
+            .bufferType(IndexBuffer.Builder.IndexType.UINT)
             .build(engine)
         ib.setBuffer(engine, intBuffer(indices))
         return Triple(vb, ib, computeBox())
