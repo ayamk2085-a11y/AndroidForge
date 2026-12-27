@@ -183,6 +183,21 @@ class AudioPlayerManager(private val context: Context) {
         return results
     }
 
+    fun setVolume(v: Float) {
+        player.volume = v.coerceIn(0f, 1f)
+    }
+
+    fun setSpeed(speed: Float) {
+        player.setPlaybackSpeed(speed)
+    }
+
+    fun positionMs(): Long = player.currentPosition.coerceAtLeast(0L)
+
+    fun seekBy(deltaMs: Long) {
+        val max = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+        player.seekTo((player.currentPosition + deltaMs).coerceIn(0L, max))
+    }
+
     /** Player bersifat singleton (hidup selama proses app), jadi tidak di-release di sini. */
     fun release() {
         // no-op: lifetime dikelola PlaybackPlayer

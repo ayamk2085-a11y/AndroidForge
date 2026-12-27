@@ -12,16 +12,15 @@ private val IosLight = lightColorScheme(
     surface = Color.White
 )
 
-private val IosDark = darkColorScheme(
-    primary = Color(0xFF0A84FF),
-    background = Color(0xFF0B0E13),
-    surface = Color(0xFF12161C)
-)
-
 @Composable
-fun IosNavMusicTheme(darkTheme: Boolean = false, content: @Composable () -> Unit) {
+fun IosNavMusicTheme(darkTheme: Boolean = false, amoled: Boolean = false, content: @Composable () -> Unit) {
+    val dark = darkColorScheme(
+        primary = Color(0xFF0A84FF),
+        background = if (amoled) Color.Black else Color(0xFF0B0E13),
+        surface = if (amoled) Color.Black else Color(0xFF12161C)
+    )
     MaterialTheme(
-        colorScheme = if (darkTheme) IosDark else IosLight,
+        colorScheme = if (darkTheme) dark else IosLight,
         content = content
     )
 }

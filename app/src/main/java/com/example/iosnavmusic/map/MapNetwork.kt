@@ -15,7 +15,8 @@ data class PlaceResult(val name: String, val point: Point)
 data class RouteResult(
     val points: List<Point>,
     val distanceKm: Double,
-    val durationMin: Int
+    val durationMin: Int,
+    val latencyMs: Long = 0L
 )
 
 /** Pencarian tempat (Nominatim/OSM) dan rute (OSRM demo server). Tanpa API key. */
@@ -71,7 +72,9 @@ object MapNetwork {
         val url = "https://router.project-osrm.org/route/v1/driving/" +
                 "${from.longitude()},${from.latitude()};${to.longitude()},${to.latitude()}" +
                 "?overview=full&geometries=geojson"
+        val t0 = System.currentTimeMillis()
         val body = get(url) ?: return@withContext null
+        val latency = System.currentTimeMillis() - t0
         runCatching {
             val json = JSONObject(body)
             val routes = json.optJSONArray("routes") ?: return@runCatching null
@@ -85,7 +88,8 @@ object MapNetwork {
             RouteResult(
                 points = points,
                 distanceKm = r.getDouble("distance") / 1000.0,
-                durationMin = (r.getDouble("duration") / 60.0).toInt()
+                durationMin = (r.getDouble("duration") / 60.0).toInt(),
+                latencyMs = latency
             )
         }.getOrNull()
     }
