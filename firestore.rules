@@ -1,0 +1,98 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isMember(familyId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/families/$(familyId)/members/$(request.auth.uid));
+    }
+
+    function isParent(familyId) {
+      return isMember(familyId)
+        && get(/databases/$(database)/documents/families/$(familyId)/members/$(request.auth.uid)).data.role == 'parent';
+    }
+
+    function isChildDevice(familyId, childId) {
+      return isMember(familyId)
+        && get(/databases/$(database)/documents/families/$(familyId)/members/$(request.auth.uid)).data.role == 'child'
+        && get(/databases/$(database)/documents/families/$(familyId)/members/$(request.auth.uid)).data.childId == childId;
+    }
+
+    match /families/{familyId} {
+      allow read: if isMember(familyId);
+      // Pembuat keluarga wajib menjadi ownerUid
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+
+      match /members/{uid} {
+        allow read: if isMember(familyId);
+        allow create: if isSignedIn() && request.auth.uid == uid && (
+          // Parent: hanya pemilik keluarga yang boleh membuat dokumen parent
+          (request.resource.data.role == 'parent'
+            && get(/databases/$(database)/documents/families/$(familyId)).data.ownerUid == uid)
+          ||
+          // Child: wajib menyertakan pairingCode yang masih ada dan belum kedaluwarsa
+          (request.resource.data.role == 'child'
+            && request.resource.data.keys().hasAll(['role', 'childId', 'pairingCode'])
+            && exists(/databases/$(database)/documents/families/$(familyId)/pairingCodes/$(request.resource.data.pairingCode))
+            && get(/databases/$(database)/documents/families/$(familyId)/pairingCodes/$(request.resource.data.pairingCode)).data.expiresAt > request.time)
+        );
+        allow update, delete: if isParent(familyId);
+      }
+
+      // Kode pairing: hanya bisa dibaca langsung (get), tidak bisa di-list
+      match /pairingCodes/{code} {
+        allow get: if isSignedIn() && resource.data.expiresAt > request.time;
+        allow create: if isParent(familyId)
+          && request.resource.data.expiresAt > request.time
+          && request.resource.data.expiresAt <= request.time + duration.value(11, 'm');
+        allow delete: if isParent(familyId);
+      }
+
+      match /children/{childId} {
+        allow read: if isParent(familyId) || isChildDevice(familyId, childId);
+        allow create, update: if isParent(familyId) || isChildDevice(familyId, childId);
+        allow delete: if isParent(familyId);
+
+        match /status/{doc} {
+          allow read: if isParent(familyId) || isChildDevice(familyId, childId);
+          allow write: if isChildDevice(familyId, childId);
+        }
+
+        match /activityLogs/{logId} {
+          allow read: if isParent(familyId);
+          allow create, update: if isChildDevice(familyId, childId);
+        }
+
+        match /chats/{threadId} {
+          allow read: if isParent(familyId);
+          allow create, update: if isChildDevice(familyId, childId);
+
+          match /messages/{msgId} {
+            allow read: if isParent(familyId);
+            allow create: if isChildDevice(familyId, childId);
+          }
+        }
+
+        match /stream/session {
+          allow read, write: if isParent(familyId) || isChildDevice(familyId, childId);
+
+          match /candidates/{candId} {
+            allow read: if isParent(familyId) || isChildDevice(familyId, childId);
+            // Kandidat hanya diterima jika sessionId-nya cocok dengan sesi yang sedang aktif
+            allow create: if exists(/databases/$(database)/documents/families/$(familyId)/children/$(childId)/stream/session)
+              && request.resource.data.sessionId == get(/databases/$(database)/documents/families/$(familyId)/children/$(childId)/stream/session).data.sessionId
+              && (
+                (request.resource.data.from == 'parent' && isParent(familyId))
+                || (request.resource.data.from == 'child' && isChildDevice(familyId, childId))
+              );
+            allow update, delete: if false;
+          }
+        }
+      }
+    }
+  }
+}

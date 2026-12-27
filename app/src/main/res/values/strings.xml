@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FamilyGuard</string>
+    <string name="accessibility_label">FamilyGuard - Deteksi Aplikasi</string>
+    <string name="notification_listener_label">FamilyGuard - Pemantauan Chat</string>
+    <string name="accessibility_description">Membantu FamilyGuard mengetahui aplikasi yang sedang dibuka di perangkat anak. Layanan ini tidak membaca isi layar.</string>
+</resources>
