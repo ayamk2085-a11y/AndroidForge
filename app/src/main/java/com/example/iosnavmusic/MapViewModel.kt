@@ -9,6 +9,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.iosnavmusic.map.MapLayer
+import com.example.iosnavmusic.map.MapMarker
 import com.example.iosnavmusic.map.MapNetwork
 import com.example.iosnavmusic.music.AudioPlayerManager
 import com.example.iosnavmusic.music.ExternalMusicController
@@ -19,6 +20,7 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import com.mapbox.geojson.Point
+import java.time.LocalTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -27,10 +29,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** AUTO = ikut tema sistem, atau gelap otomatis pukul 18.00-05.59. */
+enum class ThemeMode { AUTO, LIGHT, DARK }
+
 /**
- * Menyimpan state peta dan musik. ViewModel bertahan saat rotasi (configChanges
- * di manifest mencegah Activity di-recreate), dan ExoPlayer dibagi lewat
- * PlaybackPlayer sehingga lagu tidak berhenti saat orientasi berubah.
+ * Menyimpan state peta, tema, dan musik. ViewModel bertahan saat rotasi
+ * (configChanges di manifest mencegah Activity di-recreate), dan ExoPlayer
+ * dibagi lewat PlaybackPlayer sehingga lagu tidak berhenti saat orientasi berubah.
  */
 class MapViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -40,14 +45,19 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private val fused = LocationServices.getFusedLocationProviderClient(appCtx)
 
     val searchQuery = MutableStateFlow("")
+    val activeCategory = MutableStateFlow<String?>(null)
     val routeTitle = MutableStateFlow("Cari tujuan")
     val routeSubtitle = MutableStateFlow("Ketik nama tempat atau pilih kategori")
     val routePoints = MutableStateFlow<List<Point>>(emptyList())
+    val markers = MutableStateFlow<List<MapMarker>>(emptyList())
+    val presets = MutableStateFlow<List<MapMarker>>(emptyList())
 
     val myLocation = MutableStateFlow<Point?>(null)
     val cameraTarget = MutableStateFlow<Point?>(null)
     val cameraTick = MutableStateFlow(0)
-    val layer = MutableStateFlow(MapLayer.LIGHT)
+
+    val mapLayer = MutableStateFlow(MapLayer.STREETS)
+    val themeMode = MutableStateFlow(ThemeMode.AUTO)
 
     val useExternalApp = MutableStateFlow(false)
     val musicState = MutableStateFlow(MusicUiState())
@@ -64,44 +74,105 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 delay(if (s.isPlaying) 500L else 1000L)
             }
         }
+        // Preset lokal: koordinat diambil dari Nominatim saat app dibuka, bukan ditulis manual.
+        viewModelScope.launch {
+            val kebumen = resolvePreset("Kebumen, Jawa Tengah", "Kebumen")
+            val kutowinangun = resolvePreset("Kutowinangun, Kebumen", "Kutowinangun")
+            presets.value = listOfNotNull(kebumen, kutowinangun)
+        }
+    }
+
+    private suspend fun resolvePreset(query: String, label: String): MapMarker? =
+        MapNetwork.search(query, DEFAULT_CENTER, 1)
+            .firstOrNull()
+            ?.let { MapMarker(label, it.point, preset = true) }
+
+    // ---------- Tema ----------
+
+    fun setThemeMode(mode: ThemeMode) {
+        themeMode.value = mode
+    }
+
+    fun cycleThemeMode() {
+        themeMode.value = when (themeMode.value) {
+            ThemeMode.AUTO -> ThemeMode.LIGHT
+            ThemeMode.LIGHT -> ThemeMode.DARK
+            ThemeMode.DARK -> ThemeMode.AUTO
+        }
+    }
+
+    /** Menentukan apakah tampilan gelap aktif untuk mode dan tema sistem saat ini. */
+    fun resolveDark(mode: ThemeMode, systemDark: Boolean): Boolean = when (mode) {
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+        ThemeMode.AUTO -> {
+            val hour = LocalTime.now().hour
+            systemDark || hour >= 18 || hour < 6
+        }
     }
 
     // ---------- Peta ----------
 
-    /** Light -> Streets -> Satellite -> Light. */
-    fun toggleLayer() {
-        layer.value = when (layer.value) {
-            MapLayer.LIGHT -> MapLayer.STANDARD
-            MapLayer.STANDARD -> MapLayer.SATELLITE
-            MapLayer.SATELLITE -> MapLayer.LIGHT
-        }
+    fun setMapLayer(layer: MapLayer) {
+        mapLayer.value = layer
     }
 
     fun onQueryChange(query: String) {
         searchQuery.value = query
+        activeCategory.value = null
+        scheduleSearch(query)
+    }
+
+    /** Kategori: mencari "<kategori> Kebumen". Ketuk lagi untuk menghapus pencarian. */
+    fun onCategory(category: String) {
+        if (activeCategory.value == category) {
+            clearSearch()
+            return
+        }
+        activeCategory.value = category
+        searchQuery.value = category
+        scheduleSearch("$category Kebumen")
+    }
+
+    fun clearSearch() {
         searchJob?.cancel()
-        if (query.isBlank()) return
+        searchQuery.value = ""
+        activeCategory.value = null
+        markers.value = emptyList()
+        routeTitle.value = "Cari tujuan"
+        routeSubtitle.value = "Ketik nama tempat atau pilih kategori"
+        routePoints.value = emptyList()
+    }
+
+    private fun scheduleSearch(term: String) {
+        searchJob?.cancel()
+        if (term.isBlank()) {
+            markers.value = emptyList()
+            return
+        }
         searchJob = viewModelScope.launch {
             delay(500L) // debounce
-            val place = MapNetwork.geocode(query, myLocation.value)
-            if (place == null) {
+            val from = myLocation.value ?: DEFAULT_CENTER
+            val results = MapNetwork.search(term, from, 5)
+            markers.value = results.map { MapMarker(it.name, it.point) }
+
+            val first = results.firstOrNull()
+            if (first == null) {
                 routeTitle.value = "Tidak ditemukan"
                 routeSubtitle.value = "Coba kata kunci lain"
                 routePoints.value = emptyList()
                 return@launch
             }
-            val from = myLocation.value ?: DEFAULT_CENTER
-            val route = MapNetwork.route(from, place.point)
+            val route = MapNetwork.route(from, first.point)
             if (route != null) {
                 routePoints.value = route.points
-                routeTitle.value = place.name
                 routeSubtitle.value = "${route.durationMin} mnt • ${"%.1f".format(route.distanceKm)} km"
             } else {
-                routePoints.value = listOf(from, place.point)
-                routeTitle.value = place.name
+                routePoints.value = listOf(from, first.point)
                 routeSubtitle.value = "Garis lurus (rute tidak tersedia)"
             }
-            cameraTarget.value = place.point
+            routeTitle.value = first.name
+            cameraTarget.value = first.point
             cameraTick.value++
         }
     }
@@ -184,7 +255,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
-        /** Jakarta. Titik awal bila lokasi belum diketahui. */
-        val DEFAULT_CENTER: Point = Point.fromLngLat(106.816, -6.2)
+        /** Pusat Kebumen (perkiraan) sebagai fallback bila lokasi GPS belum ada. */
+        val DEFAULT_CENTER: Point = Point.fromLngLat(109.6553, -7.6705)
     }
 }

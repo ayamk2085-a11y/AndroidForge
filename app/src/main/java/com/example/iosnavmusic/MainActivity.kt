@@ -11,26 +11,26 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.iosnavmusic.map.MapboxMapContent
-import com.example.iosnavmusic.R
 import com.example.iosnavmusic.ui.IosMapsMusicScreen
 import com.example.iosnavmusic.ui.MusicSourceSheet
 import com.example.iosnavmusic.ui.theme.IosNavMusicTheme
@@ -41,30 +41,44 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            IosNavMusicTheme {
-                AppRoot()
-            }
+            AppRoot()
         }
     }
 }
 
 @Composable
 fun AppRoot(vm: MapViewModel = viewModel()) {
+    val themeMode by vm.themeMode.collectAsStateWithLifecycle()
+    val systemDark = isSystemInDarkTheme()
+    val isDark = vm.resolveDark(themeMode, systemDark)
+
+    IosNavMusicTheme(darkTheme = isDark) {
+        MapScreen(vm = vm, isDark = isDark)
+    }
+}
+
+@Composable
+private fun MapScreen(vm: MapViewModel, isDark: Boolean) {
     val context = LocalContext.current
 
+    val themeMode by vm.themeMode.collectAsStateWithLifecycle()
+    val mapLayer by vm.mapLayer.collectAsStateWithLifecycle()
     val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
+    val activeCategory by vm.activeCategory.collectAsStateWithLifecycle()
     val routeTitle by vm.routeTitle.collectAsStateWithLifecycle()
     val routeSubtitle by vm.routeSubtitle.collectAsStateWithLifecycle()
     val routePoints by vm.routePoints.collectAsStateWithLifecycle()
+    val markers by vm.markers.collectAsStateWithLifecycle()
+    val presets by vm.presets.collectAsStateWithLifecycle()
     val cameraTarget by vm.cameraTarget.collectAsStateWithLifecycle()
     val cameraTick by vm.cameraTick.collectAsStateWithLifecycle()
-    val layer by vm.layer.collectAsStateWithLifecycle()
     val useExternal by vm.useExternalApp.collectAsStateWithLifecycle()
     val musicState by vm.musicState.collectAsStateWithLifecycle()
     val localTracks by vm.localTracks.collectAsStateWithLifecycle()
 
-    var showPicker by rememberSaveable { mutableStateOf(false) }
     val hasMapboxToken = remember { context.getString(R.string.mapbox_access_token).isNotBlank() }
+
+    var showPicker by rememberSaveable { mutableStateOf(false) }
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -86,8 +100,16 @@ fun AppRoot(vm: MapViewModel = viewModel()) {
     }
 
     IosMapsMusicScreen(
+        isDark = isDark,
+        themeMode = themeMode,
+        onSetThemeMode = vm::setThemeMode,
+        onCycleThemeMode = vm::cycleThemeMode,
+        mapLayer = mapLayer,
+        onSetMapLayer = vm::setMapLayer,
         searchQuery = searchQuery,
         onSearchChange = vm::onQueryChange,
+        activeCategory = activeCategory,
+        onCategory = vm::onCategory,
         routeTitle = routeTitle,
         routeSubtitle = routeSubtitle,
         musicState = musicState,
@@ -100,7 +122,6 @@ fun AppRoot(vm: MapViewModel = viewModel()) {
         onPrev = vm::previous,
         onNext = vm::next,
         onSeek = vm::seekTo,
-        onToggleLayer = vm::toggleLayer,
         onMyLocation = {
             if (hasLocationPermission(context)) {
                 vm.locateMe()
@@ -123,8 +144,11 @@ fun AppRoot(vm: MapViewModel = viewModel()) {
         mapContent = {
             if (hasMapboxToken) {
                 MapboxMapContent(
-                    layer = layer,
+                    layer = mapLayer,
+                    isDark = isDark,
                     routePoints = routePoints,
+                    markers = markers,
+                    presets = presets,
                     cameraTarget = cameraTarget,
                     cameraTick = cameraTick
                 )

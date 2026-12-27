@@ -1,46 +1,64 @@
 package com.example.iosnavmusic.map
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import com.mapbox.geojson.Point
 import com.mapbox.maps.CameraOptions
 import com.mapbox.maps.Style
 import com.mapbox.maps.extension.compose.MapEffect
 import com.mapbox.maps.extension.compose.MapboxMap
+import com.mapbox.maps.extension.compose.animation.viewport.rememberMapViewportState
+import com.mapbox.maps.extension.compose.annotation.generated.CircleAnnotation
 import com.mapbox.maps.extension.compose.annotation.generated.PolylineAnnotation
 import com.mapbox.maps.extension.compose.style.MapStyle
-import com.mapbox.maps.extension.compose.animation.viewport.rememberMapViewportState
+import com.mapbox.maps.extension.localization.localizeLabels
 import com.mapbox.maps.plugin.locationcomponent.location
+import java.util.Locale
 
-/** Style peta. Tombol Layers memutar ketiganya. */
-enum class MapLayer(val styleUri: String) {
-    LIGHT(Style.LIGHT),
-    STANDARD(Style.STANDARD),
-    SATELLITE(Style.SATELLITE_STREETS)
+/** Layer peta. Pada mode gelap, style Light/Streets/Standar diganti Style.DARK (satelit tetap). */
+enum class MapLayer(val styleUri: String, val label: String) {
+    STREETS(Style.MAPBOX_STREETS, "Terang (Streets)"),
+    STANDARD(Style.STANDARD, "Standar 3D"),
+    SATELLITE(Style.SATELLITE_STREETS, "Satelit")
 }
 
-private val InitialCenter: Point = Point.fromLngLat(106.816, -6.2) // Jakarta
+/** Marker hasil pencarian (biru) atau preset lokal (abu-abu). */
+data class MapMarker(val name: String, val point: Point, val preset: Boolean = false)
+
+/** Titik awal: pusat Kebumen (perkiraan, dipakai sebelum lokasi GPS didapat). */
+private val InitialCenter: Point = Point.fromLngLat(109.6553, -7.6705)
+
+fun effectiveStyle(layer: MapLayer, isDark: Boolean): String =
+    if (isDark && layer != MapLayer.SATELLITE) Style.DARK else layer.styleUri
 
 /**
- * Konten peta berbasis Mapbox Maps SDK (Compose). Dipisah dari layout agar
- * mudah diganti nanti. Lokasi pengguna ditampilkan lewat location component,
- * dan kamera dianimasikan ke titik GPS saat [cameraTick] berubah.
+ * Konten peta berbasis Mapbox Maps SDK (Compose). Label dilokalisasi ke Bahasa
+ * Indonesia hanya untuk Style.MAPBOX_STREETS (localizeLabels tidak mendukung Standard).
  */
 @Composable
 fun MapboxMapContent(
     layer: MapLayer,
+    isDark: Boolean,
     routePoints: List<Point>,
+    markers: List<MapMarker>,
+    presets: List<MapMarker>,
     cameraTarget: Point?,
     cameraTick: Int,
     modifier: Modifier = Modifier
 ) {
+    val styleUri = effectiveStyle(layer, isDark)
     val viewportState = rememberMapViewportState {
         setCameraOptions {
             center(InitialCenter)
-            zoom(15.0)
+            zoom(15.3)
         }
     }
 
@@ -57,7 +75,20 @@ fun MapboxMapContent(
     MapboxMap(
         modifier = modifier.fillMaxSize(),
         mapViewportState = viewportState,
-        style = { MapStyle(style = layer.styleUri) }
+        style = { MapStyle(style = styleUri) },
+        compass = {
+            Compass(
+                modifier = Modifier.statusBarsPadding().padding(12.dp),
+                alignment = Alignment.CenterEnd,
+                contentPadding = PaddingValues(0.dp)
+            )
+        },
+        scaleBar = {
+            ScaleBar(
+                modifier = Modifier.statusBarsPadding().padding(12.dp),
+                primaryColor = if (isDark) Color.White else Color(0xFF1C1C1E)
+            )
+        }
     ) {
         MapEffect(Unit) { mapView ->
             mapView.location.updateSettings {
@@ -66,10 +97,37 @@ fun MapboxMapContent(
             }
         }
 
+        // Lokalisasi label ke Indonesia, hanya untuk Streets (Standard tidak didukung).
+        MapEffect(styleUri) { mapView ->
+            if (styleUri == Style.MAPBOX_STREETS) {
+                mapView.mapboxMap.getStyle { style ->
+                    style?.localizeLabels(Locale("id", "ID"))
+                }
+            }
+        }
+
         if (routePoints.size >= 2) {
             PolylineAnnotation(points = routePoints) {
                 lineColor = Color(0xFF007AFF)
                 lineWidth = 8.0
+            }
+        }
+
+        markers.forEach { m ->
+            CircleAnnotation(point = m.point) {
+                circleColor = Color(0xFF007AFF)
+                circleRadius = 7.0
+                circleStrokeColor = Color.White
+                circleStrokeWidth = 2.0
+            }
+        }
+
+        presets.forEach { m ->
+            CircleAnnotation(point = m.point) {
+                circleColor = Color(0xFF8E8E93)
+                circleRadius = 6.0
+                circleStrokeColor = Color.White
+                circleStrokeWidth = 2.0
             }
         }
     }

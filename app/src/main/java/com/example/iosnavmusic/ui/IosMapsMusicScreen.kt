@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,17 +29,73 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.iosnavmusic.ThemeMode
+import com.example.iosnavmusic.map.MapLayer
 import com.example.iosnavmusic.music.MusicUiState
 
 private val IosBlue = Color(0xFF007AFF)
-private val IosGlassWhite = Color.White.copy(alpha = 0.90f)
-private val IosFillGray = Color(0xFFF2F2F7)
+
+/** Tinggi peek bottom sheet. Kartu musik diberi offset setinggi ini agar tidak tertutup. */
+private val SheetPeek = 158.dp
+
+/** Palet warna. Mode gelap memakai liquid glass #12161C semi-transparan dengan border putih samar. */
+private class Palette(
+    val glass: Color,
+    val glassBorder: Color,
+    val card: Color,
+    val sheet: Color,
+    val text: Color,
+    val subText: Color,
+    val fill: Color,
+    val chip: Color,
+    val chipBorder: Color
+)
+
+private val LightPalette = Palette(
+    glass = Color.White.copy(alpha = 0.90f),
+    glassBorder = Color.Black.copy(alpha = 0.08f),
+    card = Color.White.copy(alpha = 0.96f),
+    sheet = Color.White.copy(alpha = 0.96f),
+    text = Color(0xFF1C1C1E),
+    subText = Color(0xFF8E8E93),
+    fill = Color(0xFFF2F2F7),
+    chip = Color.White,
+    chipBorder = Color(0xFFE5E5EA)
+)
+
+private val DarkPalette = Palette(
+    glass = Color(0xFF12161C).copy(alpha = 0.78f),
+    glassBorder = Color.White.copy(alpha = 0.12f),
+    card = Color(0xFF12161C).copy(alpha = 0.94f),
+    sheet = Color(0xFF12161C).copy(alpha = 0.96f),
+    text = Color(0xFFF2F2F7),
+    subText = Color(0xFF98989F),
+    fill = Color.White.copy(alpha = 0.08f),
+    chip = Color(0xFF1C222B).copy(alpha = 0.92f),
+    chipBorder = Color.White.copy(alpha = 0.12f)
+)
+
+private fun ThemeMode.label(): String = when (this) {
+    ThemeMode.AUTO -> "Otomatis (sistem / malam)"
+    ThemeMode.LIGHT -> "Terang"
+    ThemeMode.DARK -> "Gelap"
+}
+
+private val Categories = listOf("Kafe", "SPBU", "Taman", "Favorit")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IosMapsMusicScreen(
+    isDark: Boolean,
+    themeMode: ThemeMode,
+    onSetThemeMode: (ThemeMode) -> Unit,
+    onCycleThemeMode: () -> Unit,
+    mapLayer: MapLayer,
+    onSetMapLayer: (MapLayer) -> Unit,
     searchQuery: String,
     onSearchChange: (String) -> Unit,
+    activeCategory: String?,
+    onCategory: (String) -> Unit,
     routeTitle: String,
     routeSubtitle: String,
     musicState: MusicUiState,
@@ -48,23 +105,33 @@ fun IosMapsMusicScreen(
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onSeek: (Long) -> Unit,
-    onToggleLayer: () -> Unit,
     onMyLocation: () -> Unit,
     onOpenMusicPickerOrSettings: () -> Unit,
     mapContent: @Composable () -> Unit
 ) {
+    val p = if (isDark) DarkPalette else LightPalette
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    val controls: @Composable (Modifier) -> Unit = { modifier ->
+        IosMapControls(
+            p = p,
+            mapLayer = mapLayer,
+            themeMode = themeMode,
+            onSetMapLayer = onSetMapLayer,
+            onSetThemeMode = onSetThemeMode,
+            onCycleThemeMode = onCycleThemeMode,
+            onMyLocation = onMyLocation,
+            modifier = modifier
+        )
+    }
 
     if (isLandscape) {
         // MODE LANDSCAPE: Split-screen ala Apple CarPlay
         Box(modifier = Modifier.fillMaxSize()) {
             mapContent()
 
-            // Kontrol peta kanan atas
-            IosMapControls(
-                onToggleLayer = onToggleLayer,
-                onMyLocation = onMyLocation,
-                modifier = Modifier
+            controls(
+                Modifier
                     .align(Alignment.TopEnd)
                     .safeDrawingPadding()
                     .padding(12.dp)
@@ -78,16 +145,17 @@ fun IosMapsMusicScreen(
                     .padding(12.dp)
                     .width(320.dp),
                 shape = RoundedCornerShape(24.dp),
-                color = IosGlassWhite,
+                color = p.glass,
+                tonalElevation = 0.dp,
                 shadowElevation = 10.dp,
-                border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f))
+                border = BorderStroke(0.5.dp, p.glassBorder)
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    IosSearchBar(searchQuery, onSearchChange)
-                    IosRouteCard(routeTitle, routeSubtitle)
+                    IosSearchBar(searchQuery, onSearchChange, p)
+                    IosRouteCard(routeTitle, routeSubtitle, p)
                     IosMusicCard(
                         state = musicState,
                         useExternalApp = useExternalApp,
@@ -96,20 +164,19 @@ fun IosMapsMusicScreen(
                         onPrev = onPrev,
                         onNext = onNext,
                         onSeek = onSeek,
-                        onCardTap = onOpenMusicPickerOrSettings
+                        onCardTap = onOpenMusicPickerOrSettings,
+                        p = p
                     )
                 }
             }
         }
     } else {
-        // MODE PORTRAIT: Peta penuh + Mini Player mengambang + BottomSheet
-        val scaffoldState = rememberBottomSheetScaffoldState()
-
+        // MODE PORTRAIT: Peta penuh + kartu musik di atas bottom sheet + BottomSheet
         BottomSheetScaffold(
-            scaffoldState = scaffoldState,
-            sheetPeekHeight = 158.dp,
+            scaffoldState = rememberBottomSheetScaffoldState(),
+            sheetPeekHeight = SheetPeek,
             sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            sheetContainerColor = Color.White.copy(alpha = 0.94f),
+            sheetContainerColor = p.sheet,
             sheetTonalElevation = 0.dp,
             sheetShadowElevation = 12.dp,
             sheetDragHandle = {
@@ -118,7 +185,7 @@ fun IosMapsMusicScreen(
                         .padding(top = 10.dp, bottom = 8.dp)
                         .size(width = 36.dp, height = 5.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF3C3C43).copy(alpha = 0.25f))
+                        .background(p.subText.copy(alpha = 0.6f))
                 )
             },
             sheetContent = {
@@ -130,53 +197,39 @@ fun IosMapsMusicScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(Modifier.padding(horizontal = 16.dp)) {
-                        IosSearchBar(searchQuery, onSearchChange)
+                        IosSearchBar(searchQuery, onSearchChange, p)
                     }
-                    val categories = listOf("Kafe", "SPBU", "Taman", "Favorit")
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(categories) { item ->
-                            Surface(
-                                onClick = { onSearchChange(item) },
-                                shape = CircleShape,
-                                color = Color.White,
-                                border = BorderStroke(0.5.dp, Color(0xFFE5E5EA))
-                            ) {
-                                Text(
-                                    text = item,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color(0xFF1C1C1E)
-                                )
-                            }
+                        items(Categories) { item ->
+                            CategoryChip(
+                                label = item,
+                                selected = activeCategory == item,
+                                p = p,
+                                onClick = { onCategory(item) }
+                            )
                         }
                     }
                     Box(Modifier.padding(horizontal = 16.dp)) {
-                        IosRouteCard(routeTitle, routeSubtitle)
+                        IosRouteCard(routeTitle, routeSubtitle, p)
                     }
                 }
             }
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(bottom = (innerPadding.calculateBottomPadding() - 24.dp).coerceAtLeast(0.dp))
-            ) {
+        ) { _ ->
+            // Body tidak dipadding: peta mengisi seluruh layar, sheet menutupi bagian bawahnya.
+            Box(modifier = Modifier.fillMaxSize()) {
                 mapContent()
 
-                IosMapControls(
-                    onToggleLayer = onToggleLayer,
-                    onMyLocation = onMyLocation,
-                    modifier = Modifier
+                controls(
+                    Modifier
                         .align(Alignment.TopEnd)
                         .statusBarsPadding()
                         .padding(top = 12.dp, end = 12.dp)
                 )
 
-                // Kartu Pemutar Musik tepat di atas Bottom Sheet
+                // Kartu musik tepat di atas peek bottom sheet, dengan jarak 12dp.
                 IosMusicCard(
                     state = musicState,
                     useExternalApp = useExternalApp,
@@ -186,9 +239,11 @@ fun IosMapsMusicScreen(
                     onNext = onNext,
                     onSeek = onSeek,
                     onCardTap = onOpenMusicPickerOrSettings,
+                    p = p,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(horizontal = 12.dp, vertical = 14.dp)
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = SheetPeek + 12.dp)
                 )
             }
         }
@@ -196,27 +251,46 @@ fun IosMapsMusicScreen(
 }
 
 @Composable
-private fun IosSearchBar(query: String, onQueryChange: (String) -> Unit) {
+private fun CategoryChip(label: String, selected: Boolean, p: Palette, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) IosBlue else p.chip,
+        border = BorderStroke(0.5.dp, if (selected) IosBlue else p.chipBorder)
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (selected) Color.White else p.text
+        )
+    }
+}
+
+@Composable
+private fun IosSearchBar(query: String, onQueryChange: (String) -> Unit, p: Palette) {
     Surface(
         modifier = Modifier.fillMaxWidth().height(42.dp),
         shape = CircleShape,
-        color = IosFillGray
+        color = p.fill
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.Search, null, tint = Color(0xFF8E8E93), modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.Search, null, tint = p.subText, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Box(modifier = Modifier.weight(1f)) {
                 if (query.isEmpty()) {
-                    Text("Cari tempat...", color = Color(0xFF8E8E93), fontSize = 15.sp)
+                    Text("Cari tempat...", color = p.subText, fontSize = 15.sp)
                 }
                 BasicTextField(
                     value = query,
                     onValueChange = onQueryChange,
                     singleLine = true,
-                    textStyle = TextStyle(fontSize = 15.sp, color = Color(0xFF1C1C1E)),
+                    textStyle = TextStyle(fontSize = 15.sp, color = p.text),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(IosBlue),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -225,19 +299,19 @@ private fun IosSearchBar(query: String, onQueryChange: (String) -> Unit) {
 }
 
 @Composable
-private fun IosRouteCard(title: String, subtitle: String) {
+private fun IosRouteCard(title: String, subtitle: String, p: Palette) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = Color.White,
-        border = BorderStroke(0.5.dp, Color(0xFFE5E5EA))
+        color = p.card,
+        border = BorderStroke(0.5.dp, p.glassBorder)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = Color(0xFF1C1C1E))
-                Text(subtitle, fontSize = 13.sp, color = Color(0xFF8E8E93))
+                Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, fontSize = 13.sp, color = p.subText)
             }
             Icon(Icons.Rounded.TurnRight, contentDescription = "Arah", tint = IosBlue)
         }
@@ -254,14 +328,15 @@ private fun IosMusicCard(
     onNext: () -> Unit,
     onSeek: (Long) -> Unit,
     onCardTap: () -> Unit,
+    p: Palette,
     modifier: Modifier = Modifier
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
-        color = IosGlassWhite,
+        color = p.card,
         shadowElevation = 8.dp,
-        border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f))
+        border = BorderStroke(0.5.dp, p.glassBorder)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(
@@ -296,28 +371,28 @@ private fun IosMusicCard(
                         fontSize = 14.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = Color(0xFF1C1C1E)
+                        color = p.text
                     )
                     Text(
                         state.artist,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = Color(0xFF8E8E93)
+                        color = p.subText
                     )
                 }
                 IconButton(onClick = onPrev, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.FastRewind, "Sebelumnya", tint = Color(0xFF1C1C1E))
+                    Icon(Icons.Rounded.FastRewind, "Sebelumnya", tint = p.text)
                 }
                 IconButton(onClick = onPlayPause, modifier = Modifier.size(36.dp)) {
                     Icon(
                         if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         "Play/Pause",
-                        tint = Color(0xFF1C1C1E)
+                        tint = p.text
                     )
                 }
                 IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.FastForward, "Berikutnya", tint = Color(0xFF1C1C1E))
+                    Icon(Icons.Rounded.FastForward, "Berikutnya", tint = p.text)
                 }
             }
 
@@ -348,22 +423,78 @@ private fun IosMusicCard(
 
 @Composable
 private fun IosMapControls(
-    onToggleLayer: () -> Unit,
+    p: Palette,
+    mapLayer: MapLayer,
+    themeMode: ThemeMode,
+    onSetMapLayer: (MapLayer) -> Unit,
+    onSetThemeMode: (ThemeMode) -> Unit,
+    onCycleThemeMode: () -> Unit,
     onMyLocation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
+
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(14.dp),
-        color = IosGlassWhite,
+        color = p.glass,
         shadowElevation = 6.dp,
-        border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.08f))
+        border = BorderStroke(0.5.dp, p.glassBorder)
     ) {
         Column(modifier = Modifier.width(44.dp)) {
-            IconButton(onClick = onToggleLayer) {
-                Icon(Icons.Rounded.Layers, "Layer", tint = Color(0xFF1C1C1E))
+            // Menu Layers: pilihan style peta dan tema.
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Rounded.Layers, "Layer", tint = p.text)
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Peta", fontWeight = FontWeight.SemiBold) },
+                        onClick = {},
+                        enabled = false
+                    )
+                    MapLayer.entries.forEach { layer ->
+                        DropdownMenuItem(
+                            text = { Text(layer.label) },
+                            leadingIcon = {
+                                if (layer == mapLayer) Icon(Icons.Rounded.Check, null, tint = IosBlue)
+                            },
+                            onClick = {
+                                onSetMapLayer(layer)
+                                menuOpen = false
+                            }
+                        )
+                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Tema", fontWeight = FontWeight.SemiBold) },
+                        onClick = {},
+                        enabled = false
+                    )
+                    ThemeMode.entries.forEach { mode ->
+                        DropdownMenuItem(
+                            text = { Text(mode.label()) },
+                            leadingIcon = {
+                                if (mode == themeMode) Icon(Icons.Rounded.Check, null, tint = IosBlue)
+                            },
+                            onClick = {
+                                onSetThemeMode(mode)
+                                menuOpen = false
+                            }
+                        )
+                    }
+                }
             }
-            HorizontalDivider(thickness = 0.5.dp, color = Color.Black.copy(alpha = 0.1f))
+            HorizontalDivider(thickness = 0.5.dp, color = p.glassBorder)
+            // Siklus tema cepat: Otomatis -> Terang -> Gelap.
+            IconButton(onClick = onCycleThemeMode) {
+                Icon(
+                    if (themeMode == ThemeMode.DARK) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                    "Tema",
+                    tint = p.text
+                )
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = p.glassBorder)
             IconButton(onClick = onMyLocation) {
                 Icon(Icons.Rounded.MyLocation, "Lokasi saya", tint = IosBlue)
             }
