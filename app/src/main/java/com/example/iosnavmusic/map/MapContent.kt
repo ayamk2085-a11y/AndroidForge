@@ -2,6 +2,7 @@ package com.example.iosnavmusic.map
 
 import android.content.Context
 import android.graphics.Paint
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
