@@ -229,6 +229,38 @@ jobs:
             fi
           fi
 
+      - name: Restore fixed debug keystore (optional, falls back to runner default)
+        continue-on-error: true
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          DEBUG_KEYSTORE_PASSWORD: ${{ secrets.DEBUG_KEYSTORE_PASSWORD }}
+          DEBUG_KEY_ALIAS: ${{ secrets.DEBUG_KEY_ALIAS }}
+          DEBUG_KEY_PASSWORD: ${{ secrets.DEBUG_KEY_PASSWORD }}
+        run: |
+          # AGP memakai $HOME/.android/debug.keystore dengan alias androiddebugkey dan password "android".
+          # Keystore tetap dari secret disalin ke lokasi itu, sehingga SHA-1 tidak berubah tiap build.
+          if [ -z "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "::notice::DEBUG_KEYSTORE_BASE64 belum diisi. Memakai keystore debug bawaan runner (SHA-1 bisa berubah)."
+            exit 0
+          fi
+          SRC="$RUNNER_TEMP/fixed-debug-src.keystore"
+          DEST="$HOME/.android/debug.keystore"
+          mkdir -p "$HOME/.android"
+          echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$SRC"
+          SRC_STORE_PW="${DEBUG_KEYSTORE_PASSWORD:-android}"
+          SRC_ALIAS="${DEBUG_KEY_ALIAS:-androiddebugkey}"
+          SRC_KEY_PW="${DEBUG_KEY_PASSWORD:-$SRC_STORE_PW}"
+          rm -f "$DEST"
+          keytool -importkeystore \
+            -srckeystore "$SRC" -srcstorepass "$SRC_STORE_PW" \
+            -srcalias "$SRC_ALIAS" -srckeypass "$SRC_KEY_PW" \
+            -destkeystore "$DEST" -deststorepass android \
+            -destalias androiddebugkey -destkeypass android -noprompt
+          echo "::group::Fingerprint keystore debug tetap (publik, untuk Firebase)"
+          keytool -list -v -keystore "$DEST" -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:"
+          echo "::endgroup::"
+          rm -f "$SRC"
+
       - name: Build project
         id: build
         continue-on-error: true
