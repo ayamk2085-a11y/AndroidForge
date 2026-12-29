@@ -9,7 +9,8 @@ const MAX_BYTES = 5 * 1024 * 1024;
 const MAX_BANNER_BYTES = 8 * 1024 * 1024;
 const ALLOWED = ["image/jpeg", "image/png", "image/gif", "image/webp", "audio/mp4"];
 const MAX_VOICE_BYTES = 1024 * 1024;
-const SERVED_PREFIXES = ["avatars/", "banners/", "voice/"];
+const SERVED_PREFIXES = ["avatars/", "banners/", "voice/", "fonts/"];
+const MAX_FONT_BYTES = 2 * 1024 * 1024;
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -33,6 +34,18 @@ function extFor(mime) {
 }
 
 import { handleYoutubeSearch } from "./youtube-search.js";
+
+async function handleFontUpload(request, env, uid) {
+  const name = request.headers.get("X-File-Name") || "";
+  if (!/^[a-f0-9]{32}\.(ttf|otf)$/.test(name)) return json({ error: "bad_name" }, 400);
+  const body = await request.arrayBuffer();
+  if (body.byteLength === 0) return json({ error: "empty" }, 400);
+  if (body.byteLength > MAX_FONT_BYTES) return json({ error: "too_large" }, 413);
+  const key = `fonts/${uid}/${name}`;
+  const contentType = name.endsWith(".otf") ? "font/otf" : "font/ttf";
+  await env.AVATARS.put(key, body, { httpMetadata: { contentType } });
+  return json({ url: `${env.PUBLIC_BASE_URL}/${key}` });
+}
 
 export default {
   async fetch(request, env) {
@@ -77,6 +90,11 @@ export default {
     if (!lookup.ok) return json({ error: "invalid_token" }, 401);
     const uid = (await lookup.json())?.users?.[0]?.localId;
     if (!uid) return json({ error: "invalid_token" }, 401);
+
+    // POST /upload-font -> font kustom (.ttf/.otf) disimpan di fonts/{uid}/{md5}.{ext}.
+    if (new URL(request.url).pathname === "/upload-font") {
+      return handleFontUpload(request, env, uid);
+    }
 
     // 2. Cek tipe dan ukuran file.
     const mime = (request.headers.get("Content-Type") || "").split(";")[0];
